@@ -261,7 +261,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     </>}
     {page==='Profile'&&<><PageHeading title="Training profile" description="Manage your personal details and planning preferences."/><ProfileForm key={state.profile.id} profile={state.profile} onSave={saveProfile}/></>}
     {page==='Settings'&&<><PageHeading title="Settings" description="Manage credentials and shared training data."/>
-      <section className="panel"><div className="panel-title"><h2><KeyRound size={19}/> AI provider</h2><Pill tone={apiKey?'success':'neutral'}>{apiKey?'Connected':'Not configured'}</Pill></div><p>OpenRouter · {state.profile.model}. Your key is encrypted on Supabase and used by the AI service. It is available on your other devices.</p><button className="secondary" onClick={()=>open('ai')}>Manage credential</button></section>
+      <section className="panel"><div className="panel-title"><h2><KeyRound size={19}/> AI provider</h2><Pill tone={apiKey?'success':'neutral'}>{apiKey?'Connected':'Not configured'}</Pill></div><p>OpenAI · {state.profile.model}. Your key is encrypted on Supabase and used by the AI service. It is available on your other devices.</p><button className="secondary" onClick={()=>open('ai')}>Manage credential</button></section>
       <section className="panel below"><h2><Database size={19}/> Account data</h2><p>Training records sync through Supabase. A cache is kept on this device. Export a backup regularly.</p>
         <div className="button-row"><button className="secondary" onClick={()=>download('veloflow-backup-'+today+'.json',exportBackup(state))}><ArrowDownToLine size={17}/> Export backup</button>
           <label className="secondary file-label"><Upload size={17}/> Restore backup<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];if(f)run(async()=>{const b=validateBackup(await f.text(),id);setBackup(b);setBackupVersion(state.version);open('restore')});e.target.value=''}}/></label>
@@ -272,7 +272,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     {modal==='ai'&&<Dialog title="Configure AI credential" onClose={close}>
       <AiForm model={state.profile.model} connected={!!apiKey} onValidate={async(k,model)=>{
         await ai.validate(k,model)
-        await service.update(s=>({...s,profile:{...s.profile,model}}))
+        await service.update(s=>({...s,profile:{...s.profile,provider:'openai',model}}))
         setKey('stored');close();setToast('AI key encrypted and saved to your account.')
       }} onRemove={async()=>{await ai.remove();setKey('');close();setToast('Saved credential removed.')}}/>
     </Dialog>}
@@ -307,7 +307,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
           {proposal.kind==='adaptation'&&<small>Before: {duration(state.sessions.find(x=>x.id===s.id)?.minutes??0)}</small>}
           <small>{s.warmup}m warm-up · {s.main}m main · {s.recovery}m recovery · {s.cooldown}m cool-down</small></div></div>)}</div>
         {proposal.kind==='plan'&&<div className="inset"><strong>Weekly totals</strong>{Array.from(new Set(proposal.sessions.map(s=>weekOf(s.date,state.profile.weekStart)))).map(w=><p key={w}>Week of {formatDate(w)} · {duration(proposal.sessions.filter(s=>weekOf(s.date,state.profile.weekStart)===w).reduce((n,s)=>n+s.minutes,0))}</p>)}</div>}
-        {proposal.kind==='adaptation'&&<><label>Challenge this suggestion<textarea value={challenge} onChange={e=>setChallenge(e.target.value)} rows={2}/><small>Revising sends this challenge and the saved note to OpenRouter and its model provider.</small></label>
+        {proposal.kind==='adaptation'&&<><label>Challenge this suggestion<textarea value={challenge} onChange={e=>setChallenge(e.target.value)} rows={2}/><small>Revising sends this challenge and the saved note to OpenAI.</small></label>
           <button className="secondary fit" disabled={!apiKey||busy||!challenge.trim()} onClick={()=>run(async()=>{setBusy(true);try{const p=await service.suggestion(apiKey,proposal.noteId!,challenge,proposal.id);showProposal(p)}finally{setBusy(false)}})}>Revise suggestion</button></>}
         {proposal.version!==state.calendarVersion&&<button className="secondary fit" disabled={!apiKey||busy} onClick={()=>run(async()=>{
           setBusy(true);try{
@@ -340,8 +340,8 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       <FtpForm state={state} assessment={assessment} onSave={async(w,apply)=>{await service.ftp(w,apply);close();setToast('FTP updated.')}}/>
     </Dialog>}
     {modal==='analyze'&&<Dialog title="Analyze training note" onClose={close}>
-      <div className="form-stack"><p>Your note is saved. OpenRouter and its selected model provider will receive the note and a summary of up to 30 future sessions. It may incur API charges.</p>
-        {!apiKey?<><Notice>Configure an OpenRouter credential to analyze this note.</Notice><button className="secondary" onClick={()=>open('ai')}>Configure credential</button></>:<ConsentAction busy={busy} label="Analyze note" onClick={async()=>{
+      <div className="form-stack"><p>Your note is saved. OpenAI will receive the note and a summary of up to 30 future sessions. It may incur API charges.</p>
+        {!apiKey?<><Notice>Configure an OpenAI credential to analyze this note.</Notice><button className="secondary" onClick={()=>open('ai')}>Configure credential</button></>:<ConsentAction busy={busy} label="Analyze note" onClick={async()=>{
           setBusy(true);setError('');try{const p=await service.suggestion(apiKey,analysisNote);showProposal(p)}catch(e){setError(errorText(e))}finally{setBusy(false)}
         }}/>}
         {error&&<Notice kind="error">{error} Your note remains saved.</Notice>}
@@ -368,11 +368,11 @@ function Stat({icon,label,value,detail,action}:{icon:ReactNode;label:string;valu
 function AiForm({model,connected,onValidate,onRemove}:{model:string;connected:boolean;onValidate:(k:string,m:string)=>Promise<void>;onRemove:()=>Promise<void>}){
   const [key,setKey]=useState(''),[m,setM]=useState(model),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
   return <form className="form-stack" onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');try{await onValidate(key.trim(),m)}catch(e){setError(errorText(e))}finally{setBusy(false)}}}>
-    <p>Use your own OpenRouter API key. It is validated by the AI service and saved encrypted on Supabase for use across your devices. API billing may be separate from a consumer chat subscription.</p>
-    <label>Provider<select value="openrouter" disabled><option value="openrouter">OpenRouter</option></select></label>
+    <p>Use your own OpenAI API key. It is validated by the AI service and saved encrypted on Supabase for use across your devices. API billing may be separate from a consumer chat subscription.</p>
+    <label>Provider<select value="openai" disabled><option value="openai">OpenAI</option></select></label>
     <label>Model<select value={m} onChange={e=>setM(e.target.value)}><option value="openai/gpt-4.1-mini">GPT-4.1 mini</option><option value="openai/gpt-4.1">GPT-4.1</option></select></label>
     <label>API key<input type="password" autoComplete="off" value={key} onChange={e=>setKey(e.target.value)} required/></label>
-    <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to storing this key encrypted on Supabase and validating it with OpenRouter.</label>
+    <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to storing this key encrypted on Supabase and validating it with OpenAI.</label>
     <small>Use a key with a spending limit. The saved key is used on the server and is never returned to the browser. You can replace or remove it at any time.</small>
     {error&&<Notice kind="error">{error}</Notice>}
     <div className="button-row"><button className="primary" disabled={!consent||!key.trim()||busy}><KeyRound size={16}/> {busy?'Validating…':'Validate credential'}</button>{connected&&<button type="button" className="secondary" onClick={async()=>{setBusy(true);try{await onRemove()}catch(e){setError(errorText(e))}finally{setBusy(false)}}}>Remove credential</button>}</div>
@@ -380,7 +380,7 @@ function AiForm({model,connected,onValidate,onRemove}:{model:string;connected:bo
 }
 function ConsentAction({busy,label,onClick}:{busy:boolean;label:string;onClick:()=>Promise<void>}){
   const [consent,setConsent]=useState(false)
-  return <><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sending this information to OpenRouter.</label>
+  return <><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sending this information to OpenAI.</label>
     <button className="primary fit" disabled={!consent||busy} onClick={onClick}><Sparkles size={16}/> {busy?'Working…':label}</button></>
 }
 function PlanForm({state,connected,onConnect,onGenerate,busy}:{state:Workspace;connected:boolean;onConnect:()=>void;onGenerate:(s:string,w:number)=>Promise<void>;busy:boolean}){
@@ -391,9 +391,9 @@ function PlanForm({state,connected,onConnect,onGenerate,busy}:{state:Workspace;c
     <p>Set the training block dates. You will review the generated sessions before anything changes.</p>
     <label>Start date<input type="date" min={today} value={start} onChange={e=>setStart(e.target.value)} required/></label>
     <label>Duration (weeks)<input type="number" min="1" max="12" value={weeks} onChange={e=>setWeeks(Number(e.target.value))} required/></label>
-    <div className="inset"><strong>Information shared with OpenRouter</strong><p>Goal, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed unlinked sessions. Imported activities and sensor data are excluded. OpenRouter routes requests to an available model provider.</p></div>
+    <div className="inset"><strong>Information shared with OpenAI</strong><p>Goal, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed unlinked sessions. Imported activities and sensor data are excluded. </p></div>
     {!connected?<><Notice>A validated credential is required to generate a plan.</Notice><button type="button" className="secondary fit" onClick={onConnect}>Configure credential</button></>:<>
-      <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sharing this information with OpenRouter and its model provider. Requests may incur charges.</label>
+      <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sharing this information with OpenAI. Requests may incur charges.</label>
       <button className="primary fit" disabled={!consent||busy}><Sparkles size={16}/> {busy?'Generating…':'Generate preview'}</button></>}
     {error&&<Notice kind="error">{error}</Notice>}
   </form>

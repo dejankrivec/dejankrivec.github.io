@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { OpenRouterProvider, providerError } from '../src/infrastructure/openrouter'
+import { OpenAiProvider, providerError } from '../src/infrastructure/openai'
 import { acceptAdaptation, analyzeNote, generatePlan, saveNote } from '../src/application/training'
 import { WorkspaceService } from '../src/application/workspace'
 import { addDays, localDate, type AiProvider, type Repository, type Workspace } from '../src/domain/model'
@@ -13,15 +13,15 @@ describe('AI integration',()=>{
     expect(providerError(404,'')).toContain('model')
     const fetch=vi.fn().mockResolvedValue(new Response('API_KEY_INVALID',{status:400}))
     vi.stubGlobal('fetch',fetch)
-    await expect(new OpenRouterProvider().validate('test-key','openai/gpt-4.1-mini')).rejects.toThrow('invalid')
+    await expect(new OpenAiProvider().validate('test-key','openai/gpt-4.1-mini')).rejects.toThrow('invalid')
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(String(fetch.mock.calls[0][0])).not.toContain('test-key')
   })
   it('rejects invalid structured output and network errors',async()=>{
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify({candidates:[{content:{parts:[{text:'bad json'}]}}]}))))
-    await expect(new OpenRouterProvider().generate('test','openai/gpt-4.1-mini','test',{},{})).rejects.toThrow('invalid structured')
+    await expect(new OpenAiProvider().generate('test','openai/gpt-4.1-mini','test',{},{})).rejects.toThrow('invalid structured')
     vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new TypeError('network')))
-    await expect(new OpenRouterProvider().validate('test','openai/gpt-4.1-mini')).rejects.toThrow('browser')
+    await expect(new OpenAiProvider().validate('test','openai/gpt-4.1-mini')).rejects.toThrow('could not reach')
   })
   it('requires a credential and rejects invalid model plans',async()=>{
     const ai:AiProvider={validate:async()=>{},generate:async()=>({weeks:[]})}
@@ -122,5 +122,20 @@ describe('cloud note conflicts and result recovery',()=>{
     expect(stored.proposals[0].requestId).toBe('request')
     expect(stored.sessions).toHaveLength(1)
     await expect(service.recoverResult('request',rawPlan())).rejects.toThrow('already')
+  })
+})
+
+describe('OpenAI API transport',()=>{
+  it('uses the OpenAI API and model identifiers with structured output',async()=>{
+    const fetch=vi.fn().mockResolvedValue(new Response(JSON.stringify({choices:[{message:{content:'{"ok":true}'}}]}),{status:200}))
+    vi.stubGlobal('fetch',fetch)
+    const result=await new OpenAiProvider().generate('test-key','openai/gpt-4.1-mini','test',{goal:'endurance'},{type:'OBJECT',properties:{ok:{type:'BOOLEAN'}},required:['ok']})
+    expect(result).toEqual({ok:true})
+    expect(fetch.mock.calls[0][0]).toBe('https://api.openai.com/v1/chat/completions')
+    const body=JSON.parse(fetch.mock.calls[0][1].body)
+    expect(body.model).toBe('gpt-4.1-mini')
+    expect(body.provider).toBeUndefined()
+    expect(body.response_format.json_schema.schema.additionalProperties).toBe(false)
+    expect(fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer test-key')
   })
 })

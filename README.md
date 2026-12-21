@@ -38,13 +38,13 @@ The preview command serves the production output locally. Use HTTPS in productio
 
 ## AI setup
 
-In Settings, enter an OpenRouter API key and choose GPT-4.1 mini or GPT-4.1. Create a key in [OpenRouter](https://openrouter.ai/settings/keys), preferably with a spending limit. Validation checks the key; model availability and billing are confirmed by the first generation request.
+In Settings, enter an OpenAI API key and choose GPT-4.1 mini or GPT-4.1. Create a key in [OpenAI](https://platform.openai.com/api-keys), preferably with a spending limit. Validation checks the key; model availability and billing are confirmed by the first generation request.
 
-The authenticated Supabase AI function validates the key and stores it encrypted in Vault, linked to your account. Other devices can use it after signing in. The saved key is never returned to the browser. Settings can replace or remove it. Application backups, logs, URLs and IndexedDB contain no saved credential. Project administrators retain administrative access to the project and its Vault.
+The authenticated Supabase AI function validates the key and stores it encrypted in Vault, linked to your account. Other devices can use it after signing in. The saved key is never returned to the browser. If an OpenRouter key was saved previously, enter an OpenAI key to replace it. Settings can replace or remove it. Application backups, logs, URLs and IndexedDB contain no saved credential. Project administrators retain administrative access to the project and its Vault.
 
-Plan generation and note analysis ask for consent before sending selected information through the Supabase AI function to OpenRouter and its upstream model provider. Planning sends goals, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed sessions that are not linked to imported activities. Note analysis sends the selected note, challenge and summaries of up to 30 future sessions. Imported files, sensor streams, profile email, weight and age are excluded.
+Plan generation and note analysis ask for consent before sending selected information through the Supabase AI function to OpenAI. Planning sends goals, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed sessions that are not linked to imported activities. Note analysis sends the selected note, challenge and summaries of up to 30 future sessions. Imported files, sensor streams, profile email, weight and age are excluded.
 
-OpenRouter may charge for requests. Consumer chat subscriptions and API billing can be separate. A timeout or interrupted request can have an unknown outcome. Check the saved result before explicitly generating again, which may incur another charge. The server permits one active AI operation per account and six operations per minute. Requests use structured output and deny provider data collection through OpenRouter routing preferences.
+OpenAI may charge for requests. Consumer chat subscriptions and API billing can be separate. A timeout or interrupted request can have an unknown outcome. Check the saved result before explicitly generating again, which may incur another charge. The server permits one active AI operation per account and six operations per minute. Requests use structured output.
 
 ## Supabase backend deployment
 
@@ -59,7 +59,7 @@ supabase db push
 supabase functions deploy ai
 ```
 
-The migration is `supabase/migrations/202612210001_cloud.sql`. It enables Vault, creates cloud tables, Row Level Security policies, transactional write functions, import leases and server-only credential functions. Run migrations on a test project first if your project already contains production data. The function reads Supabase's server-side credentials supplied by the platform. No shared OpenRouter secret needs to be added to project settings because users enter their own keys.
+The migrations are in `supabase/migrations/`. It enables Vault, creates cloud tables, Row Level Security policies, transactional write functions, import leases and server-only credential functions. Run migrations on a test project first if your project already contains production data. The function reads Supabase's server-side credentials supplied by the platform. No shared OpenAI secret needs to be added to project settings because users enter their own keys.
 
 The `ai` function configuration disables the legacy gateway JWT check and verifies every bearer token itself using `auth.getUser`. This supports asymmetric signing keys. Do not remove the authentication check in the handler. Anonymous users cannot use the endpoint or read training records.
 

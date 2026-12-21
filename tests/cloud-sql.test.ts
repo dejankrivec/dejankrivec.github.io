@@ -33,6 +33,7 @@ beforeAll(async()=>{
   // Vault encryption is provided by hosted Supabase. This stub tests permissions and lifecycle only.
   const sql=(await readFile('supabase/migrations/202612210001_cloud.sql','utf8')).replace('create extension if not exists supabase_vault with schema vault;','')
   await db.exec(sql)
+  await db.exec(await readFile('supabase/migrations/202612210002_openai.sql','utf8'))
 },30000)
 afterAll(async()=>{await db.close()})
 describe('cloud SQL access and transactions',()=>{

@@ -9,7 +9,7 @@ export interface Profile {
   ftp: number | null; goal: Goal | ''; customGoal: string; sessionsPerWeek: number | null;
   hoursPerWeek: number | null; days: number[]; maxMinutes: number; notes: string;
   timezone: string; experience: 'beginner' | 'intermediate' | 'experienced';
-  weekStart: 0 | 1; provider: 'openrouter'; model: string; preferences: Preferences
+  weekStart: 0 | 1; provider: 'openai' | 'openrouter'; model: string; preferences: Preferences
 }
 export interface Sample { time: string; watts?: number; heartRate?: number; cadence?: number; altitude?: number; distance?: number }
 export interface Activity {
@@ -40,7 +40,7 @@ export const uid = () => crypto.randomUUID()
 export function newWorkspace(id: ProfileId, timezone = Intl.DateTimeFormat().resolvedOptions().timeZone): Workspace {
   return { schema:2,id,version:0,calendarVersion:0, profile:{id,gender:'',age:null,weight:null,ftp:null,goal:'',customGoal:'',
     sessionsPerWeek:null,hoursPerWeek:null,days:[],maxMinutes:90,notes:'',timezone,experience:'beginner',
-    weekStart:1,provider:'openrouter',model:'openai/gpt-4.1-mini',preferences:{upper:0,lower:0,reviewed:false}},
+    weekStart:1,provider:'openai',model:'openai/gpt-4.1-mini',preferences:{upper:0,lower:0,reviewed:false}},
     activities:[],sessions:[],notes:[],ftpHistory:[],imports:[],pendingDuplicates:[],proposals:[],changes:[],requests:[] }
 }
 export function profileErrors(p: Profile): string[] {

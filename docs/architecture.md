@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Domain | `src/domain` | Profile constraints, dates, session scheduling, FTP assessment and repository/provider contracts |
 | Application | `src/application` | Profile-scoped serialized updates, imports, AI requests, proposals and acceptance |
-| Infrastructure | `src/infrastructure` | IndexedDB, FIT/XML/ZIP parsing, worker, backups and OpenRouter transport |
+| Infrastructure | `src/infrastructure` | IndexedDB, FIT/XML/ZIP parsing, worker, backups and OpenAI transport |
 | View | `src/view` | Responsive workspace, forms, calendar and accessible review dialogs |
 
 Supabase Auth verifies email and password. SupabaseRepository implements the domain repository contract using account-owned versioned cloud records. Activity samples are split into bounded rows. The client uploads changed records to staging and commits the complete delta in one database transaction against an expected account revision. Row Level Security isolates reads, and direct client writes are revoked. Privileged mutation functions derive the account from auth.uid() and validate ownership.
@@ -35,7 +35,7 @@ The 95% convention is a rough field estimate. It is not a physiological diagnosi
 
 ## Plans and scheduling
 
-A saved OpenRouter key is required for generation and note analysis. The model proposes structured prescriptions. The application validates durations, availability, strength counts, RPE and intensity, then places sessions on preferred days. It allows one session per day, avoids adjacent hard rides and lower-body strength next to hard rides, and requires at least one rest day per seven-day block. Weekly load is duration times RPE. Growth is capped at 20% above the preceding three-week peak and every fourth week must reduce load to 85% of that peak or less. Plans of at least three weeks must show some progression. Invalid results are rejected with a retry option.
+A saved OpenAI key is required for generation and note analysis. The model proposes structured prescriptions. The application validates durations, availability, strength counts, RPE and intensity, then places sessions on preferred days. It allows one session per day, avoids adjacent hard rides and lower-body strength next to hard rides, and requires at least one rest day per seven-day block. Weekly load is duration times RPE. Growth is capped at 20% above the preceding three-week peak and every fourth week must reduce load to 85% of that peak or less. Plans of at least three weeks must show some progression. Invalid results are rejected with a retry option.
 
 The selected start must be today or later in the profile timezone. A preview shows the sessions, weekly totals, constraints and replacement scope. Replacement removes all uncompleted sessions on or after the start, including those beyond the new plan’s end. Completed sessions remain. Skipped and canceled sessions in the replacement range are archived with the replaced sessions. The change is saved atomically after confirmation and a calendar version check. Previous sessions remain in change history for undo.
 
@@ -47,6 +47,6 @@ Session notes save immediately. AI suggestions can reduce future session duratio
 
 Vitest covers account and cache separation, timezone boundaries, generated FIT/TCX/GPX and ZIP fixtures, malformed files, duplicate handling, recovery state, FTP evidence, plan replacement, rescheduling, undo, AI error handling and revisions, backup validation, migration, quota messages and stale storage writes. Fixtures are synthetic. Provider requests are mocked in tests.
 
-For an optional live smoke test, create a limited OpenRouter key, enter it in Settings, validate it, and consent to a one-week plan preview. This makes a billable request. Review or cancel the preview. No credential is needed for automated tests.
+For an optional live smoke test, create a limited OpenAI key, enter it in Settings, validate it, and consent to a one-week plan preview. This makes a billable request. Review or cancel the preview. No credential is needed for automated tests.
 
 Direct Strava and MyWhoosh connections and durable background jobs are deferred. Cross-device training sync and encrypted per-user keys are implemented and require the Supabase migration and Edge Function deployment. A future integration needs official API access and terms review, secure credential storage, pagination, stream support, edit/deletion handling and rate-limit management. Incremental sync should use the last successful sync marker with an overlapping lookback, advancing it only after successful processing. No connection or sync controls are exposed today.

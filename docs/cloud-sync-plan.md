@@ -16,11 +16,11 @@ The application continues to be served by GitHub Pages. Supabase provides authen
 
 2. Secure AI credentials
 
-   Users enter or replace an OpenRouter key through Settings. The form asks for consent to send the key to the authenticated AI endpoint for validation and encrypted storage. The Edge Function verifies the session through Supabase Auth, validates the key with OpenRouter, then stores it in Supabase Vault linked to that user.
+   Users enter or replace an OpenAI key through Settings. The form asks for consent to send the key to the authenticated AI endpoint for validation and encrypted storage. The Edge Function verifies the session through Supabase Auth, validates the key with OpenAI, then stores it in Supabase Vault linked to that user.
 
    Browser roles cannot call the functions that read or write Vault secrets. They can read only their own credential status, model, last four characters and update time. The saved key is never returned to the frontend. The browser has the newly entered value only while the form is open. It is excluded from IndexedDB, application backups, URLs and logs.
 
-   AI generation uses the saved key on the server. Each user pays through their own provider key. Supported models are GPT-4.1 mini and GPT-4.1 through OpenRouter. The server fixes the provider endpoint, bounds request size, limits requests to six per minute and permits one active AI operation per account. Requests retain their operation ID and completed output so the UI can recover a saved result without generating it again. Unknown requests require an explicit new request if no result is available.
+   AI generation uses the saved key on the server. Each user pays through their own provider key. Supported models are GPT-4.1 mini and GPT-4.1 through OpenAI. The server fixes the provider endpoint, bounds request size, limits requests to six per minute and permits one active AI operation per account. Requests retain their operation ID and completed output so the UI can recover a saved result without generating it again. Unknown requests require an explicit new request if no result is available.
 
    Existing plan and note consent remains required. Imported activity streams remain excluded from AI payloads. Removing a key deletes its Vault secret. Shared training-data deletion removes the user's credential and saved AI results atomically. Deleting a Supabase Auth user also removes their credential through a database trigger.
 

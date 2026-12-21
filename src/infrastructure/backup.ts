@@ -4,7 +4,7 @@ const str=z.string().max(10000), n=z.number().finite(), opt=n.optional(), id=z.s
 const profile=z.object({id:z.string().min(1).max(200),gender:z.enum(['','male','female']),age:n.nullable(),weight:n.nullable(),ftp:n.nullable(),
   goal:z.enum(['',...GOALS]),customGoal:str,sessionsPerWeek:n.nullable(),hoursPerWeek:n.nullable(),days:z.array(n).max(7),
   maxMinutes:n,notes:str,timezone:str,experience:z.enum(['beginner','intermediate','experienced']),weekStart:z.union([z.literal(0),z.literal(1)]),
-  provider:z.literal('openrouter'),model:z.enum(['openai/gpt-4.1-mini','openai/gpt-4.1']),
+  provider:z.enum(['openai','openrouter']),model:z.enum(['openai/gpt-4.1-mini','openai/gpt-4.1']),
   preferences:z.object({upper:n,lower:n,reviewed:z.boolean()})})
 const sample=z.object({time:str,watts:opt,heartRate:opt,cadence:opt,altitude:opt,distance:opt})
 const activity=z.object({id,fingerprint:str,source:str,sourceId:str.optional(),sport:str,start:str,sourceTimezone:str.optional(),

@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.120.1'
-import { OpenRouterProvider } from '../../../src/infrastructure/openrouter.ts'
+import { OpenAiProvider } from '../../../src/infrastructure/openai.ts'
 import { aiHandler } from '../_shared/ai-handler.ts'
 
 const url=Deno.env.get('SUPABASE_URL')!
@@ -7,7 +7,7 @@ const serviceKey=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ??
   JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS')??'{}').default
 if(!serviceKey)throw new Error('Server credentials are not configured.')
 const admin=createClient(url,serviceKey,{auth:{persistSession:false,autoRefreshToken:false}})
-const provider=new OpenRouterProvider()
+const provider=new OpenAiProvider()
 const rpc=async(name:string,args:object)=>{
   const {data,error}=await admin.rpc(name,args)
   if(error)throw new Error(error.message)
