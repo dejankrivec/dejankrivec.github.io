@@ -13,7 +13,8 @@ import { supabase } from '../infrastructure/auth'
 import type { User } from '@supabase/supabase-js'
 import { BrandMark, Dialog, duration, Empty, formatDate, HeroArt, KindIcon, Notice, Pill } from './ui'
 import { ProfileForm } from './ProfileForm'
-import { ActivityMetrics, Calendar, SessionDetails, SourceFlag } from './Calendar'
+import { ActivityMetrics, Calendar, SessionDetails } from './Calendar'
+import { ActivityHistory, ImportHistory } from './History'
 
 type Page='Dashboard'|'Calendar'|'Activities'|'Profile'|'Settings'
 type Modal='ai'|'import'|'workoutImport'|'match'|'activity'|'plan'|'proposal'|'session'|'move'|'ftp'|'restore'|'delete'|'analyze'|null
@@ -89,6 +90,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const [error,setError]=useState(''),[toast,setToast]=useState(''),[busy,setBusy]=useState(false)
   const [importSource,setImportSource]=useState('Device'),[sessionId,setSessionId]=useState(''),[proposalId,setProposalId]=useState(''),[moveDate,setMoveDate]=useState(''),[moveVersion,setMoveVersion]=useState(0),[movePreview,setMovePreview]=useState<ReturnType<typeof reschedule>|null>(null)
   const [activityId,setActivityId]=useState(''),[matchSessionId,setMatchSessionId]=useState(''),[directMatch,setDirectMatch]=useState(false)
+  const [historyReset,setHistoryReset]=useState(0)
   const [sync,setSync]=useState<SyncStatus>({state:'loading',message:'Loading cloud records…'}),[legacy,setLegacy]=useState<Workspace|null>(null)
   const [backup,setBackup]=useState<Workspace|null>(null),[backupVersion,setBackupVersion]=useState(0),[analysisNote,setAnalysisNote]=useState(''),[challenge,setChallenge]=useState('')
   const serviceRef=useRef<WorkspaceService|null>(null),alive=useRef(true),running=useRef(false)
@@ -128,6 +130,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const startImport=async(files:File[],resumeId?:string)=>{
     if(!state||!complete)throw new Error('Complete your profile first.')
     if(running.current)throw new Error('An import is already running.')
+    if(!resumeId)setHistoryReset(n=>n+1)
     const job=resumeId?state.imports.find(j=>j.id===resumeId):newImport(files,importSource)
     if(!job)throw new Error('Import not found.')
     const execute=async()=>{
@@ -186,7 +189,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const completed=weekly.filter(s=>s.status==='completed'&&!s.activityId).reduce((n,s)=>n+s.minutes,0)+state.activities.filter(a=>{
     const d=localDate(state.profile.timezone,new Date(a.start));return d>=week&&d<end
   }).reduce((n,a)=>n+(a.moving??a.elapsed??0)/60,0)
-  const recent=[...state.activities].sort((a,b)=>b.start.localeCompare(a.start))
+  const recent=[...state.activities].sort((a,b)=>b.start.localeCompare(a.start)||a.id.localeCompare(b.id))
   const suggestedMatches=page==='Activities'?recent.map(a=>({activity:a,candidates:matchCandidates(state,a)})).filter(x=>x.candidates.length):[]
   const lastImport=[...state.imports].sort((a,b)=>b.created.localeCompare(a.created))[0]
   const upcoming=state.sessions.filter(s=>s.status==='planned'&&s.date>=today).sort((a,b)=>a.date.localeCompare(b.date))
@@ -258,14 +261,12 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
         {suggestedMatches.slice(0,10).map(({activity:a,candidates})=><div className="list-row static-row" key={a.id}><span><strong>{activityName(a)}</strong><small>{activityDate(a,state.profile.timezone)} · {candidates[0].title}</small></span><button className="secondary" onClick={()=>reviewMatch(a,candidates[0].id)}>Review match</button></div>)}
         {suggestedMatches.length>10&&<small>More matches are available in activity history.</small>}
       </section>}
-      <section className="panel"><div className="panel-title"><h2><ActivityIcon size={19}/> Activity history</h2><Pill>{recent.length} activities</Pill></div>
-        {recent.length?recent.map(a=>{const candidates=matchCandidates(state,a),linked=state.sessions.find(s=>s.activityId===a.id&&s.status!=='canceled');return <div className="list-row static-row" key={a.id}><span className="kind-box cycling"><Bike size={18}/></span><span><strong>{activityName(a)}</strong><small>{activityDate(a,state.profile.timezone)} · {a.sport}</small><SourceFlag activity={a}/>{linked&&<small>Linked to {linked.title}</small>}</span><span className="row-end">{a.distance!=null?(a.distance/1000).toFixed(1)+' km':'Distance unavailable'} · {a.averagePower!=null?Math.round(a.averagePower)+' W':'No power'}</span>{candidates.length>0&&<button className="secondary" onClick={()=>reviewMatch(a,candidates[0].id)}>Review match</button>}</div>}):<Empty title="No activities imported">Export a ride from Strava or MyWhoosh, then import the file here.</Empty>}
-      </section>
+      <ActivityHistory state={state} activities={recent} reset={historyReset} onMatch={reviewMatch}/>
       {state.pendingDuplicates.length>0&&<section className="panel below"><h2>Possible duplicates</h2>{state.pendingDuplicates.map(a=><div className="list-row static-row" key={a.id}><span><strong>{a.filename}</strong><small>{a.start}</small></span><button className="secondary" onClick={()=>run(()=>service.update(s=>({...s,activities:[...s.activities,a],pendingDuplicates:s.pendingDuplicates.filter(x=>x.id!==a.id)})),'Activity kept.')}>Keep separately</button><button className="text-btn" onClick={()=>run(()=>service.update(s=>({...s,pendingDuplicates:s.pendingDuplicates.filter(x=>x.id!==a.id)})),'Duplicate discarded.')}>Discard</button></div>)}</section>}
-      <section className="panel below"><h2>Import history</h2>{state.imports.length?state.imports.slice().reverse().map(j=><div className="job" key={j.id}><strong>{new Date(j.created).toLocaleString()} · {j.state}</strong><p>{j.files.length} results · {j.total} uploaded files</p>{j.files.map((f,i)=><div className="file-result" key={i}><span>{f.name}</span><Pill tone={f.status==='imported'?'success':'neutral'}>{f.status}</Pill><small>{f.message}</small></div>)}
+      <ImportHistory jobs={state.imports} reset={historyReset} actions={j=><>
         {['interrupted','processing','queued'].includes(j.state)&&<button className="secondary" onClick={()=>run(()=>startImport([],j.id))}>Resume import</button>}
         {['interrupted','processing','queued'].includes(j.state)&&<><label className="file-label">Reselect original batch<input type="file" multiple accept=".fit,.tcx,.gpx,.zip" onChange={e=>{const files=Array.from(e.target.files??[]);run(()=>startImport(files,j.id))}}/></label><button className="text-btn" onClick={()=>run(async()=>{await repo.clearFiles(id,j.id);await service.update(s=>({...s,imports:s.imports.map(x=>x.id===j.id?{...x,state:'failed'}:x)}))},'Import discarded.')}>Discard recovery files</button></>}
-      </div>):<p className="muted">Import results will appear here.</p>}</section>
+      </>}/>
     </>}
     {page==='Profile'&&<><PageHeading title="Training profile" description="Manage your personal details and planning preferences."/><ProfileForm key={state.profile.id} profile={state.profile} onSave={saveProfile}/></>}
     {page==='Settings'&&<><PageHeading title="Settings" description="Manage credentials and shared training data."/>
