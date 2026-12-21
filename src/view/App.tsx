@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Activity as ActivityIcon, ArrowDownToLine, ArrowRight, BarChart3, Bike, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, Database, FileUp, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, Plus, Settings2, ShieldCheck, Sparkles, Target, Timer, Upload, UserRound, Users, X } from 'lucide-react'
-import { addDays, localDate, profileErrors, uid, weekOf, type ProfileId, type Proposal, type Session, type Workspace } from '../domain/model'
+import { addDays, localDate, profileErrors, uid, weekOf, type Activity, type ProfileId, type Proposal, type Session, type Workspace } from '../domain/model'
+import { activityDate, activityName, linkWorkout, matchCandidates, matchScore } from '../domain/activity-calendar'
 import { acceptPlan, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../domain/planning'
 import { IndexedRepository, withBrowserLock } from '../infrastructure/storage'
 import { CloudAiProvider } from '../infrastructure/cloud-ai'
@@ -12,10 +13,10 @@ import { supabase } from '../infrastructure/auth'
 import type { User } from '@supabase/supabase-js'
 import { BrandMark, Dialog, duration, Empty, formatDate, HeroArt, KindIcon, Notice, Pill } from './ui'
 import { ProfileForm } from './ProfileForm'
-import { Calendar, SessionDetails } from './Calendar'
+import { ActivityMetrics, Calendar, SessionDetails, SourceFlag } from './Calendar'
 
 type Page='Dashboard'|'Calendar'|'Activities'|'Profile'|'Settings'
-type Modal='ai'|'import'|'plan'|'proposal'|'session'|'move'|'ftp'|'restore'|'delete'|'analyze'|null
+type Modal='ai'|'import'|'workoutImport'|'match'|'activity'|'plan'|'proposal'|'session'|'move'|'ftp'|'restore'|'delete'|'analyze'|null
 const nav=[{name:'Dashboard',icon:LayoutDashboard},{name:'Calendar',icon:CalendarDays},{name:'Activities',icon:ActivityIcon},{name:'Profile',icon:UserRound},{name:'Settings',icon:Settings2}] as const
 const repo=new IndexedRepository()
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e)
@@ -87,6 +88,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const [state,setState]=useState<Workspace|null>(null),[page,setPage]=useState<Page>('Dashboard'),[modal,setModal]=useState<Modal>(null)
   const [error,setError]=useState(''),[toast,setToast]=useState(''),[busy,setBusy]=useState(false)
   const [importSource,setImportSource]=useState('Device'),[sessionId,setSessionId]=useState(''),[proposalId,setProposalId]=useState(''),[moveDate,setMoveDate]=useState(''),[moveVersion,setMoveVersion]=useState(0),[movePreview,setMovePreview]=useState<ReturnType<typeof reschedule>|null>(null)
+  const [activityId,setActivityId]=useState(''),[matchSessionId,setMatchSessionId]=useState(''),[directMatch,setDirectMatch]=useState(false)
   const [sync,setSync]=useState<SyncStatus>({state:'loading',message:'Loading cloud records…'}),[legacy,setLegacy]=useState<Workspace|null>(null)
   const [backup,setBackup]=useState<Workspace|null>(null),[backupVersion,setBackupVersion]=useState(0),[analysisNote,setAnalysisNote]=useState(''),[challenge,setChallenge]=useState('')
   const serviceRef=useRef<WorkspaceService|null>(null),alive=useRef(true),running=useRef(false)
@@ -118,6 +120,8 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const complete=state?profileErrors(state.profile).length===0&&state.profile.preferences.reviewed:false
   const requireProfile=(m:Modal)=>{if(!complete){navigate('Profile');setToast('Complete your profile before importing or creating training.')}else open(m)}
   const selectSession=(s:Session)=>{setSessionId(s.id);open('session')}
+  const selectActivity=(a:Activity)=>{setActivityId(a.id);open('activity')}
+  const reviewMatch=(a:Activity,id?:string,direct=false)=>{setActivityId(a.id);setMatchSessionId(id??'');setDirectMatch(direct);open('match')}
   const selected=state?.sessions.find(s=>s.id===sessionId)
   const proposal=state?.proposals.find(p=>p.id===proposalId)
   const showProposal=(p:Proposal)=>{setProposalId(p.id);open('proposal')}
@@ -172,6 +176,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     }
     if(navigator.locks)await navigator.locks.request('veloflow-import-'+id,{ifAvailable:true},async lock=>{if(!lock)throw new Error('An import is running in another tab.');await execute()})
     else await execute()
+    return job.id
   }
   if(!state)return <Shell page="Dashboard"><Notice kind={error?'error':'info'}>{error||'Loading your cloud workspace…'}</Notice>{error&&<button onClick={onSignout}>Return to sign in</button>}</Shell>
   const today=localDate(state.profile.timezone),week=weekOf(today,state.profile.weekStart),end=addDays(week,7)
@@ -182,6 +187,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     const d=localDate(state.profile.timezone,new Date(a.start));return d>=week&&d<end
   }).reduce((n,a)=>n+(a.moving??a.elapsed??0)/60,0)
   const recent=[...state.activities].sort((a,b)=>b.start.localeCompare(a.start))
+  const suggestedMatches=page==='Activities'?recent.map(a=>({activity:a,candidates:matchCandidates(state,a)})).filter(x=>x.candidates.length):[]
   const lastImport=[...state.imports].sort((a,b)=>b.created.localeCompare(a.created))[0]
   const upcoming=state.sessions.filter(s=>s.status==='planned'&&s.date>=today).sort((a,b)=>a.date.localeCompare(b.date))
   const displayName=state.profile.displayName?.trim()||email||'rider'
@@ -193,11 +199,10 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     await service.update(s=>recordChange(s,s.sessions.map(x=>x.id===sessionId?{...x,status}:x),'Session status changed'))
   }
   const linkActivity=async(activityId:string)=>{
-    await service.update(s=>{
-      if(activityId&&s.sessions.some(x=>x.id!==sessionId&&x.activityId===activityId))throw new Error('This activity is already linked to another session.')
-      return recordChange(s,s.sessions.map(x=>x.id===sessionId?{...x,activityId:activityId||undefined,status:activityId?'completed':x.status}:x),'Activity link changed')
-    })
+    await service.update(s=>linkWorkout(s,sessionId,activityId))
   }
+  const activeActivity=state.activities.find(a=>a.id===activityId)
+  const matchSession=state.sessions.find(s=>s.id===matchSessionId)
   const undo=async()=>{await service.update(s=>{const c=[...s.changes].reverse().find(x=>!x.undone);if(!c)throw new Error('No changes to undo.');return undoChange(s,c.id)});setToast('Calendar change undone.')}
   const analyze=()=>{const n=service.current().notes.find(n=>n.sessionId===sessionId);if(!n)throw new Error('Save the note first.');setAnalysisNote(n.id);open('analyze')}
   return <Shell page={page} onNavigate={navigate} onSignout={onSignout} id={email} ready>
@@ -221,7 +226,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
         <Stat icon={<KeyRound/>} label="AI credential" value={apiKey?'Connected':'Not configured'} detail={apiKey?'Saved for your account':'Required for plan generation'} action={()=>open('ai')}/>
       </div>
       <div className="section-row"><div><div className="overline">YOUR SCHEDULE</div><h2>Training overview</h2></div><button className="secondary" onClick={()=>requireProfile('import')}><FileUp size={17}/> Import files</button></div>
-      <Calendar state={state} onSession={selectSession} compact/>
+      <Calendar state={state} onSession={selectSession} onActivity={selectActivity} compact/>
       {state.proposals.some(p=>p.state==='pending')&&<section className="panel below"><h2>Pending reviews</h2>{state.proposals.filter(p=>p.state==='pending').map(p=><button className="list-row" key={p.id} onClick={()=>showProposal(p)}><ClipboardList size={18}/><span><strong>{p.kind==='plan'?'Training plan':'Training adaptation'}</strong><small>{new Date(p.created).toLocaleString()}</small></span><ArrowRight size={16}/></button>)}</section>}
       {state.imports.some(j=>j.state==='processing'||j.state==='queued'||j.state==='interrupted')&&<Notice>Import {state.imports.at(-1)?.state}. <button className="text-btn" onClick={()=>navigate('Activities')}>View import progress</button></Notice>}
       {state.requests.filter(r=>r.context&&!state.proposals.some(p=>p.requestId===r.id)).map(r=><Notice key={r.id}>
@@ -241,15 +246,20 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
         </section>
       </div>
     </>}
-    {page==='Calendar'&&<><PageHeading title="Training calendar" description="Browse your sessions and manage your schedule." action={<button className="primary" onClick={()=>requireProfile('plan')}><Plus size={17}/> Create training plan</button>}/><Calendar state={state} onSession={selectSession}/><button className="secondary below" onClick={()=>run(undo,'Calendar change undone.')}>Undo latest change</button>
+    {page==='Calendar'&&<><PageHeading title="Training calendar" description="Browse your sessions and manage your schedule." action={<button className="primary" onClick={()=>requireProfile('plan')}><Plus size={17}/> Create training plan</button>}/><Calendar state={state} onSession={selectSession} onActivity={selectActivity}/><button className="secondary below" onClick={()=>run(undo,'Calendar change undone.')}>Undo latest change</button>
       {state.changes.length>0&&<section className="panel below"><h2>Calendar change history</h2>{state.changes.slice().reverse().map(c=><details className="job" key={c.id}><summary>{c.description} · {new Date(c.date).toLocaleString()} {c.undone?'· Undone':''}</summary>
         <p>Previous sessions</p>{c.before.map(s=><div className="file-result" key={s.id}><span>{s.date} · {s.title}</span><small>{state.notes.find(n=>n.sessionId===s.id)?.text}</small></div>)}
         <p>Updated sessions</p>{c.after.map(s=><div className="file-result" key={s.id}><span>{s.date} · {s.title}</span></div>)}
       </details>)}</section>}</>}
     {page==='Activities'&&<>
       <PageHeading title="Activities" description="Imported rides and their available measurements." action={<button className="primary" onClick={()=>requireProfile('import')}><Upload size={17}/> Import files</button>}/>
+      {suggestedMatches.length>0&&<section className="panel below"><div className="panel-title"><h2>Suggested workout matches</h2><Pill>{suggestedMatches.length} to review</Pill></div>
+        <p>Review suggested links before marking workouts completed.</p>
+        {suggestedMatches.slice(0,10).map(({activity:a,candidates})=><div className="list-row static-row" key={a.id}><span><strong>{activityName(a)}</strong><small>{activityDate(a,state.profile.timezone)} · {candidates[0].title}</small></span><button className="secondary" onClick={()=>reviewMatch(a,candidates[0].id)}>Review match</button></div>)}
+        {suggestedMatches.length>10&&<small>More matches are available in activity history.</small>}
+      </section>}
       <section className="panel"><div className="panel-title"><h2><ActivityIcon size={19}/> Activity history</h2><Pill>{recent.length} activities</Pill></div>
-        {recent.length?recent.map(a=><div className="list-row static-row" key={a.id}><span className="kind-box cycling"><Bike size={18}/></span><span><strong>{a.filename}</strong><small>{new Date(a.start).toLocaleString('en',{timeZone:state.profile.timezone})} · {a.source} · {a.sport}</small></span><span className="row-end">{a.distance!=null?(a.distance/1000).toFixed(1)+' km':'Distance unavailable'} · {a.averagePower!=null?Math.round(a.averagePower)+' W':'No power'}</span></div>):<Empty title="No activities imported">Export a ride from Strava or MyWhoosh, then import the file here.</Empty>}
+        {recent.length?recent.map(a=>{const candidates=matchCandidates(state,a),linked=state.sessions.find(s=>s.activityId===a.id&&s.status!=='canceled');return <div className="list-row static-row" key={a.id}><span className="kind-box cycling"><Bike size={18}/></span><span><strong>{activityName(a)}</strong><small>{activityDate(a,state.profile.timezone)} · {a.sport}</small><SourceFlag activity={a}/>{linked&&<small>Linked to {linked.title}</small>}</span><span className="row-end">{a.distance!=null?(a.distance/1000).toFixed(1)+' km':'Distance unavailable'} · {a.averagePower!=null?Math.round(a.averagePower)+' W':'No power'}</span>{candidates.length>0&&<button className="secondary" onClick={()=>reviewMatch(a,candidates[0].id)}>Review match</button>}</div>}):<Empty title="No activities imported">Export a ride from Strava or MyWhoosh, then import the file here.</Empty>}
       </section>
       {state.pendingDuplicates.length>0&&<section className="panel below"><h2>Possible duplicates</h2>{state.pendingDuplicates.map(a=><div className="list-row static-row" key={a.id}><span><strong>{a.filename}</strong><small>{a.start}</small></span><button className="secondary" onClick={()=>run(()=>service.update(s=>({...s,activities:[...s.activities,a],pendingDuplicates:s.pendingDuplicates.filter(x=>x.id!==a.id)})),'Activity kept.')}>Keep separately</button><button className="text-btn" onClick={()=>run(()=>service.update(s=>({...s,pendingDuplicates:s.pendingDuplicates.filter(x=>x.id!==a.id)})),'Duplicate discarded.')}>Discard</button></div>)}</section>}
       <section className="panel below"><h2>Import history</h2>{state.imports.length?state.imports.slice().reverse().map(j=><div className="job" key={j.id}><strong>{new Date(j.created).toLocaleString()} · {j.state}</strong><p>{j.files.length} results · {j.total} uploaded files</p>{j.files.map((f,i)=><div className="file-result" key={i}><span>{f.name}</span><Pill tone={f.status==='imported'?'success':'neutral'}>{f.status}</Pill><small>{f.message}</small></div>)}
@@ -287,6 +297,45 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
         <small>Limits include 200 archive entries, 100 MB expanded per ZIP and a 30-second processing limit per file. Accepted activities and samples sync to your Supabase account. Original recovery files stay on this device.</small>
       </div>
     </Dialog>}
+    {modal==='workoutImport'&&selected&&<Dialog title="Import completed activity" onClose={()=>{if(!busy)close()}}>
+      <div className="form-stack"><p>Choose the activity file for <strong>{selected.title}</strong>. You can review the link before marking the workout completed.</p>
+        <label>File source<select value={importSource} disabled={busy} onChange={e=>setImportSource(e.target.value)}><option>Device</option><option>Strava</option><option>MyWhoosh</option></select></label>
+        <label className="dropzone"><FileUp size={26}/><strong>{busy?'Importing…':'Select activity file'}</strong><span>FIT, TCX or GPX</span><input type="file" accept=".fit,.tcx,.gpx" disabled={busy} onChange={e=>{
+          const file=e.target.files?.[0],target=selected.id;e.target.value='';if(!file)return
+          void run(async()=>{
+            setBusy(true)
+            try{
+              const jobId=await startImport([file])
+              const current=service.current(),result=current.imports.find(j=>j.id===jobId)?.files[0]
+              const activity=current.activities.find(a=>a.id===result?.activityId)
+              if(!activity)throw new Error(result?.status==='possible duplicate'?'Review the possible duplicate in Activities first.':result?.message??'Import did not produce an activity.')
+              if(current.sessions.some(s=>s.activityId===activity.id&&s.id!==target))throw new Error('This activity is already linked to another workout.')
+              reviewMatch(activity,target,true)
+            }finally{setBusy(false)}
+          })
+        }}/></label>
+        <button className="text-btn fit" disabled={busy} onClick={()=>navigate('Activities')}>Browse imported activities</button>
+        {error&&<Notice kind="error">{error}</Notice>}
+      </div>
+    </Dialog>}
+    {modal==='match'&&activeActivity&&<Dialog title="Review workout match" onClose={close}>
+      <div className="form-stack"><div className="inset"><strong>{activityName(activeActivity)}</strong><p>{activityDate(activeActivity,state.profile.timezone)}</p><ActivityMetrics activity={activeActivity}/></div>
+        {directMatch?<p>Link this activity to <strong>{matchSession?.title??'the selected workout'}</strong> and mark it completed?</p>:<label>Suggested workout<select value={matchSessionId} onChange={e=>setMatchSessionId(e.target.value)}>
+          {matchCandidates(state,activeActivity).map(s=><option key={s.id} value={s.id}>{s.date} · {s.title} · {duration(s.minutes)}</option>)}
+        </select></label>}
+        {directMatch&&matchSession&&matchScore(activeActivity,matchSession,state.profile.timezone)===null&&<Notice kind="error">The date, activity type or duration differs from the planned workout. Review before confirming.</Notice>}
+        <div className="button-row"><button className="primary" disabled={busy||!matchSession} onClick={()=>run(async()=>{
+          setBusy(true);try{await service.update(s=>linkWorkout(s,matchSessionId,activeActivity.id));close()}finally{setBusy(false)}
+        },'Workout marked completed.')}>Confirm match</button><button className="secondary" onClick={close}>Skip</button></div>
+        {error&&<Notice kind="error">{error}</Notice>}
+      </div>
+    </Dialog>}
+    {modal==='activity'&&activeActivity&&<Dialog title={activityName(activeActivity)} onClose={close}>
+      <div className="form-stack"><p>{activityDate(activeActivity,state.profile.timezone)}</p><ActivityMetrics activity={activeActivity}/>
+        {matchCandidates(state,activeActivity).length>0&&<button className="secondary fit" onClick={()=>reviewMatch(activeActivity,matchCandidates(state,activeActivity)[0].id)}>Review workout match</button>}
+        <button className="primary fit" onClick={close}>Done</button>
+      </div>
+    </Dialog>}
     {modal==='plan'&&<Dialog title="Create training plan" onClose={close}>
       <PlanForm state={state} connected={!!apiKey} onConnect={()=>open('ai')} busy={busy} onGenerate={async(start,weeks)=>{
         setBusy(true);setError('')
@@ -320,7 +369,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       </div>
     </Dialog>}
     {modal==='session'&&selected&&<Dialog title={selected.title} onClose={close}>
-      <SessionDetails key={selected.id} session={selected} state={state} onClose={close} onStatus={statusChange} onLink={linkActivity}
+      <SessionDetails key={selected.id} session={selected} state={state} onClose={close} onStatus={statusChange} onLink={linkActivity} onImport={()=>{setImportSource('Device');open('workoutImport')}}
         onNote={async(text,expected)=>{await service.note(selected.id,text,expected)}} draft={{load:()=>repo.draft(id,selected.id),save:text=>repo.draft(id,selected.id,text),clear:()=>repo.draft(id,selected.id,null)}} onAnalyze={async()=>analyze()} onUndo={async()=>{await undo();close()}}
         onMove={async date=>{const preview=reschedule(state,selected.id,date);setMoveDate(date);setMoveVersion(state.calendarVersion);setMovePreview(preview);open('move')}}/>
     </Dialog>}

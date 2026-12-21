@@ -36,12 +36,24 @@ export async function parseActivity(name:string,bytes:Uint8Array):Promise<Activi
   let start:string|undefined, sourceTimezone:string|undefined, sport='cycling', elapsed:number|undefined,moving:number|undefined,distance:number|undefined,elevation:number|undefined
   let samples:Sample[]=[],source=/mywhoosh/i.test(name)?'MyWhoosh':/strava/i.test(name)?'Strava':'Device',sourceId:string|undefined
   let avgPower:number|undefined,avgHr:number|undefined,avgCad:number|undefined
+  let workoutName:string|undefined,tss:number|undefined
+  const nameValue=(v:unknown)=>typeof v==='string'&&v.trim()?v.trim().slice(0,200):undefined
+  const stress=(v:unknown)=>{const n=num(v);return n!=null&&n>=0?n:undefined}
+  const identifySource=(v:unknown)=>{
+    if(typeof v!=='string')return
+    if(/mywhoosh/i.test(v))source='MyWhoosh'
+    else if(/strava/i.test(v))source='Strava'
+  }
   if(ext==='fit'){
     const stream=Stream.fromByteArray(Array.from(bytes)), decoder=new Decoder(stream)
     if(!decoder.isFIT()||!decoder.checkIntegrity())throw new Error('Invalid FIT header or checksum.')
     const {messages,errors}=decoder.read()
     if(errors.length)throw new Error('FIT file could not be decoded.')
     const session=messages.sessionMesgs?.[0] as any
+    const fileId=messages.fileIdMesgs?.[0] as any
+    if(source==='Device')identifySource(fileId?.productName)
+    workoutName=nameValue((messages.workoutMesgs?.[0] as any)?.wktName)
+    tss=stress(session?.trainingStressScore)
     const records=(messages.recordMesgs??[]) as any[]
     if(!session&&!records.length)throw new Error('No activity records found.')
     start=timestamp(session?.startTime)??timestamp(records[0]?.timestamp)
@@ -56,6 +68,9 @@ export async function parseActivity(name:string,bytes:Uint8Array):Promise<Activi
     if(ext==='tcx'){
       const activity=arr(doc?.TrainingCenterDatabase?.Activities?.Activity)[0]
       if(!activity)throw new Error('No TCX activity found.')
+      if(source==='Device')identifySource(activity.Creator?.Name??doc?.TrainingCenterDatabase?.Author?.Name)
+      workoutName=nameValue(activity.Name)
+      tss=stress(deep(activity.Extensions,'TrainingStressScore')??deep(activity.Extensions,'TSS'))
       sport=String(activity['@_Sport']??'unknown').toLowerCase()
       const laps=arr(activity.Lap),points=laps.flatMap(l=>arr(l.Track).flatMap(t=>arr(t.Trackpoint)))
       const raw=activity.Id??laps[0]?.['@_StartTime']??points[0]?.Time
@@ -66,8 +81,11 @@ export async function parseActivity(name:string,bytes:Uint8Array):Promise<Activi
     }else{
       const gpx=doc?.gpx
       if(!gpx)throw new Error('No GPX track found.')
+      if(source==='Device')identifySource(gpx['@_creator'])
       const tracks=arr(gpx.trk),points=tracks.flatMap(t=>arr(t.trkseg).flatMap(s=>arr(s.trkpt)))
       if(!points.length)throw new Error('No GPX track points found.')
+      workoutName=nameValue(tracks[0]?.name)
+      tss=stress(deep(tracks[0]?.extensions,'TrainingStressScore')??deep(tracks[0]?.extensions,'TSS'))
       start=timestamp(points[0]?.time);sourceTimezone=zone(points[0]?.time)
       sport=String(tracks[0]?.type??'unknown').toLowerCase()
       let meters=0,ascent=0,hasDistance=false,hasElevation=false
@@ -92,7 +110,7 @@ export async function parseActivity(name:string,bytes:Uint8Array):Promise<Activi
   if(elapsed==null&&samples.length>1)elapsed=(Date.parse(samples.at(-1)!.time)-Date.parse(samples[0].time))/1000
   avgPower??=mean(samples.map(s=>s.watts));avgHr??=mean(samples.map(s=>s.heartRate));avgCad??=mean(samples.map(s=>s.cadence))
   if(source==='Strava')sourceId=name.split('/').at(-1)?.match(/^(\d+)(?:[_.-]|$)/)?.[1]
-  return {id:uid(),fingerprint:await fingerprint(bytes),source,sourceId,sport,start,sourceTimezone,elapsed,moving,distance,elevation,
+  return {id:uid(),fingerprint:await fingerprint(bytes),source,sourceId,sport,name:workoutName,tss,start,sourceTimezone,elapsed,moving,distance,elevation,
     averagePower:avgPower,averageHeartRate:avgHr,averageCadence:avgCad,samples,permissions:'local-only',filename:name}
 }
 export function unpack(name:string,bytes:Uint8Array):{name:string;bytes?:Uint8Array;error?:string}[]{

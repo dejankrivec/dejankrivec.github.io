@@ -12,7 +12,7 @@ describe('note draft interface',()=>{
     const clear=vi.fn(async()=>null)
     const container=document.createElement('div'),root=createRoot(container)
     await act(async()=>root.render(<SessionDetails session={s.sessions[0]} state={s} onClose={()=>{}} onMove={async()=>{}}
-      onStatus={async()=>{}} onNote={note} onAnalyze={async()=>{}} onLink={async()=>{}} onUndo={async()=>{}}
+      onStatus={async()=>{}} onNote={note} onAnalyze={async()=>{}} onLink={async()=>{}} onImport={()=>{}} onUndo={async()=>{}}
       draft={{load:async()=>'Keep this draft',save:async()=>null,clear}}/>))
     expect(container.querySelector('textarea')?.value).toBe('Keep this draft')
     const button=[...container.querySelectorAll('button')].find(b=>b.textContent==='Save note to account')!

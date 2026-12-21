@@ -1,14 +1,28 @@
 import { useState, useEffect, useRef } from 'react'
-import { ChevronLeft, ChevronRight, CalendarDays } from 'lucide-react'
-import { addDays, dayOfWeek, localDate, weekOf, type Session, type Workspace } from '../domain/model'
+import { ChevronLeft, ChevronRight, CalendarDays, Flag } from 'lucide-react'
+import { addDays, dayOfWeek, localDate, weekOf, type Activity, type Session, type Workspace } from '../domain/model'
+import { activityDate, activityName, activitySeconds, activitySource, calendarActivities } from '../domain/activity-calendar'
 import { DAYS, duration, formatDate, KindIcon, Pill } from './ui'
-export function Calendar({state,onSession,compact=false}:{state:Workspace;onSession:(s:Session)=>void;compact?:boolean}){
+export function SourceFlag({activity}:{activity:Activity}){
+  const source=activitySource(activity)
+  return source?<span className={'source-flag '+source.toLowerCase()}><Flag size={12} aria-hidden="true"/>{source}</span>:null
+}
+export function ActivityMetrics({activity}:{activity:Activity}){
+  const seconds=activitySeconds(activity)
+  return <><small>{seconds==null?'Duration unavailable':duration(Math.round(seconds/60))}{activity.tss!=null?' · '+Math.round(activity.tss)+' TSS':''}</small><SourceFlag activity={activity}/></>
+}
+export function Calendar({state,onSession,onActivity,compact=false}:{state:Workspace;onSession:(s:Session)=>void;onActivity:(a:Activity)=>void;compact?:boolean}){
   const today=localDate(state.profile.timezone)
   const [anchor,setAnchor]=useState(today),[view,setView]=useState<'week'|'month'>('week')
   const first=view==='week'?weekOf(anchor,state.profile.weekStart):weekOf(anchor.slice(0,7)+'-01',state.profile.weekStart)
   const monthEnd=()=>{const d=new Date(anchor.slice(0,7)+'-01T12:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);return d.toISOString().slice(0,10)}
   const count=view==='week'?7:Math.ceil((Math.round((Date.parse(monthEnd())-Date.parse(first))/86400000))/7)*7
   const days=Array.from({length:count},(_,i)=>addDays(first,i))
+  const activitiesByDate=new Map<string,Activity[]>()
+  for(const a of calendarActivities(state)){
+    const date=activityDate(a,state.profile.timezone)
+    activitiesByDate.set(date,[...activitiesByDate.get(date)??[],a])
+  }
   const shift=(n:number)=>{
     if(view==='week')setAnchor(addDays(anchor,n*7))
     else{const d=new Date(anchor.slice(0,7)+'-01T12:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);setAnchor(d.toISOString().slice(0,10))}
@@ -21,15 +35,17 @@ export function Calendar({state,onSession,compact=false}:{state:Workspace;onSess
     <div className="calendar-scroll"><div className="calendar-grid">{days.slice(0,7).map(d=><div className="day-label" key={'label'+d}>{DAYS[dayOfWeek(d)].slice(0,3)}</div>)}
       {days.map(d=><div key={d} className={'calendar-day '+(d===today?'today ':'')+(view==='month'&&!d.startsWith(anchor.slice(0,7))?'outside':'')}>
         <div className="date-num">{Number(d.slice(-2))}</div>
-        {state.sessions.filter(s=>s.date===d&&s.status!=='canceled').map(s=><button key={s.id} className={'session-chip '+s.kind} onClick={()=>onSession(s)}><span><KindIcon kind={s.kind} size={14}/> {s.kind}</span><strong>{s.title}</strong><small>{duration(s.minutes)} · {s.status}</small></button>)}
-        {d===today&&!state.sessions.some(s=>s.date===d&&s.status!=='canceled')&&<span className="today-label">Today</span>}
+        {state.sessions.filter(s=>s.date===d&&s.status!=='canceled').map(s=>{const a=state.activities.find(a=>a.id===s.activityId);return <button key={s.id} className={'session-chip '+s.kind} onClick={()=>onSession(s)}>{!a&&<span><KindIcon kind={s.kind} size={14}/> {s.kind}</span>}<strong>{s.title}</strong>{a?<ActivityMetrics activity={a}/>:<small>{duration(s.minutes)} · {s.status}</small>}</button>})}
+        {activitiesByDate.get(d)?.map(a=><button key={a.id} className="session-chip imported" onClick={()=>onActivity(a)}><strong>{activityName(a)}</strong><ActivityMetrics activity={a}/></button>)}
+        {d===today&&!state.sessions.some(s=>s.date===d&&s.status!=='canceled')&&!activitiesByDate.has(d)&&<span className="today-label">Today</span>}
       </div>)}
     </div></div>
     <div className="calendar-legend"><span><i className="legend cycling"/> Cycling</span><span><i className="legend strength"/> Strength</span><span><i className="legend recovery"/> Recovery</span></div>
   </section>
 }
-export function SessionDetails({session,state,onClose,onMove,onStatus,onNote,onAnalyze,onLink,onUndo,draft}:{session:Session;state:Workspace;onClose:()=>void;
+export function SessionDetails({session,state,onClose,onMove,onStatus,onNote,onAnalyze,onLink,onImport,onUndo,draft}:{session:Session;state:Workspace;onClose:()=>void;
   onMove:(date:string)=>Promise<void>;onStatus:(status:Session['status'])=>Promise<void>;onNote:(text:string,expected:string)=>Promise<void>;onAnalyze:()=>Promise<void>;onLink:(id:string)=>Promise<void>;onUndo:()=>Promise<void>;
+  onImport:()=>void;
   draft?:{load:()=>Promise<string|null>;save:(text:string)=>Promise<unknown>;clear:()=>Promise<unknown>}}){
   const [date,setDate]=useState(session.date),[note,setNote]=useState(state.notes.find(n=>n.sessionId===session.id)?.text??''),[link,setLink]=useState(session.activityId??''),[error,setError]=useState('')
   const [noteStatus,setNoteStatus]=useState('Saved to account')
@@ -62,7 +78,9 @@ export function SessionDetails({session,state,onClose,onMove,onStatus,onNote,onA
     <p>{session.purpose}</p>{session.instructions&&<p>{session.instructions}</p>}<div className="detail-grid">{[['Duration',duration(session.minutes)],['Intensity',session.intensity],['Warm-up',session.warmup+' min'],['Main work',session.main+' min'],['Recovery',session.recovery+' min'],['Cool-down',session.cooldown+' min']].map(([a,b])=><div key={a}><small>{a}</small><strong>{b}</strong></div>)}</div>
     {session.status==='planned'&&<form className="inline-form" onSubmit={e=>{e.preventDefault();run(()=>onMove(date))}}><label>Move to date<input type="date" min={localDate(state.profile.timezone)} value={date} onChange={e=>setDate(e.target.value)} required/></label><button className="secondary">Preview move</button></form>}
     <label>Session status<select value={session.status} onChange={e=>run(()=>onStatus(e.target.value as Session['status']))}>{['planned','completed','skipped','canceled'].map(s=><option key={s}>{s}</option>)}</select></label>
-    <label>Link an imported activity<select value={link} onChange={e=>{setLink(e.target.value);run(()=>onLink(e.target.value))}}><option value="">None</option>{state.activities.map(a=><option value={a.id} key={a.id}>{a.filename} · {a.start.slice(0,10)}</option>)}</select></label>
+    {session.status==='planned'&&!session.activityId&&<button className="secondary fit" onClick={onImport}>Import completed activity</button>}
+    <label>Link an imported activity<select value={link} onChange={e=>setLink(e.target.value)}><option value="">None</option>{state.activities.filter(a=>a.id===session.activityId||!state.sessions.some(s=>s.activityId===a.id)).map(a=><option value={a.id} key={a.id}>{activityName(a)} · {activityDate(a,state.profile.timezone)}</option>)}</select></label>
+    {link!==(session.activityId??'')&&<button className="secondary fit" onClick={()=>run(()=>onLink(link))}>{link?'Confirm link':'Confirm unlink'}</button>}
     <label>Training note<textarea rows={4} value={note} maxLength={5000} onChange={e=>{
       const text=e.target.value;current.current=text;setNote(text);setNoteStatus('Saving draft…')
       void run(async()=>{await draft?.save(text);if(current.current===text)setNoteStatus('Draft on this device')})

@@ -14,6 +14,7 @@ export interface Profile {
 export interface Sample { time: string; watts?: number; heartRate?: number; cadence?: number; altitude?: number; distance?: number }
 export interface Activity {
   id: string; fingerprint: string; source: string; sourceId?: string; sport: string;
+  name?: string; tss?: number;
   start: string; sourceTimezone?: string; elapsed?: number; moving?: number; distance?: number;
   elevation?: number; averagePower?: number; averageHeartRate?: number; averageCadence?: number;
   samples: Sample[]; permissions: 'local-only' | 'cloud-no-ai'; filename: string
@@ -73,8 +74,11 @@ export function interpretNotes(text: string): Preferences {
   }
   return {upper:read('upper'),lower:read('lower'),reviewed:false}
 }
+const dateFormats=new Map<string,Intl.DateTimeFormat>()
 export function localDate(timezone: string, now = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now)
+  let formatter=dateFormats.get(timezone)
+  if(!formatter){formatter=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'});dateFormats.set(timezone,formatter)}
+  const parts = formatter.formatToParts(now)
   const get=(k:string)=>parts.find(p=>p.type===k)!.value
   return get('year')+'-'+get('month')+'-'+get('day')
 }

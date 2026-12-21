@@ -12,7 +12,12 @@ export function duplicateOf(a:Activity,existing:Activity[]):'duplicate'|'possibl
 }
 export function addImported(state:Workspace,activity:Activity):{state:Workspace;result:ImportFileResult}{
   const duplicate=duplicateOf(activity,state.activities)
-  if(duplicate==='duplicate')return {state,result:{name:activity.filename,status:'duplicate',message:'Already imported.'}}
+  if(duplicate==='duplicate'){
+    const existing=state.activities.find(a=>a.fingerprint===activity.fingerprint||(activity.sourceId&&a.source===activity.source&&a.sourceId===activity.sourceId))??state.activities.find(a=>duplicateOf(activity,[a])==='duplicate')
+    return {state:existing?{...state,activities:state.activities.map(a=>a.id===existing.id?{...a,name:a.name??activity.name,tss:a.tss??activity.tss,
+      ...(a.source==='Device'&&activity.source!=='Device'?{source:activity.source,sourceId:activity.sourceId}:{})}:a)}:state,
+      result:{name:activity.filename,status:'duplicate',message:'Already imported.',activityId:existing?.id}}
+  }
   if(duplicate==='possible duplicate'){
     const existing=state.pendingDuplicates.find(a=>a.fingerprint===activity.fingerprint)
     return {state:existing?state:{...state,pendingDuplicates:[...state.pendingDuplicates,activity]},result:{name:activity.filename,status:duplicate,message:'Review before counting this activity.',activityId:existing?.id??activity.id}}
