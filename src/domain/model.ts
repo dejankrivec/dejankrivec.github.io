@@ -1,3 +1,5 @@
+import type { PlanningMetadata, StructuredPlanInput, StructuredWorkout } from './structured-planning'
+
 export type ProfileId = string
 export const GOALS = ['Improve FTP','Improve endurance','Improve climbing','Improve general performance','Custom'] as const
 export type Goal = typeof GOALS[number]
@@ -25,13 +27,14 @@ export interface Session {
   kind: Kind; focus?: 'upper' | 'lower'; minutes: number; warmup: number; main: number;
   recovery: number; cooldown: number; intensity: string; rpe: number; ftp: number | null;
   status: Status; activityId?: string; instructions?:string
+  workout?: StructuredWorkout
 }
 export interface Note { id: string; sessionId: string; text: string; updated: string }
 export interface FtpEntry { watts: number; date: string }
 export interface ImportFileResult { name: string; status: 'imported' | 'duplicate' | 'possible duplicate' | 'unsupported' | 'failed'; message: string; activityId?: string; batchIndex?:number }
 export interface ImportJob { id: string; created: string; state: 'queued' | 'processing' | 'completed' | 'partially completed' | 'interrupted' | 'failed'; files: ImportFileResult[]; total: number; source?:string; doneIndexes?:number[]; manifest?:{name:string;size:number}[] }
-export interface Proposal { id: string; version: number; noteId?: string; kind: 'plan' | 'adaptation'; explanation: string; sessions: Session[]; created: string; state: 'pending' | 'accepted' | 'canceled'; revisions: string[]; weeks?:number; requestId?:string }
-export interface AiRequest { id:string; kind:string; state:'processing'|'completed'|'failed'|'unknown'; date:string; context?:{calendarVersion:number;start?:string;weeks?:number;noteId?:string;challenge?:string} }
+export interface Proposal { id: string; version: number; noteId?: string; kind: 'plan' | 'adaptation'; explanation: string; sessions: Session[]; created: string; state: 'pending' | 'accepted' | 'canceled'; revisions: string[]; weeks?:number; requestId?:string; planning?:PlanningMetadata }
+export interface AiRequest { id:string; kind:string; state:'processing'|'completed'|'failed'|'unknown'; date:string; context?:{calendarVersion:number;start?:string;weeks?:number;noteId?:string;challenge?:string; planningInput?:StructuredPlanInput} }
 export interface Change { id: string; date: string; description: string; before: Session[]; after: Session[]; undone?: boolean }
 export interface Workspace {
   schema: 2; id: ProfileId; version: number; calendarVersion:number; profile: Profile; activities: Activity[]; pendingDuplicates:Activity[];

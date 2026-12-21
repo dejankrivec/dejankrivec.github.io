@@ -1,5 +1,6 @@
 import { addDays, dayOfWeek, localDate, profileErrors, uid, validDate, weekOf, type Profile, type Session, type Workspace, type Proposal } from './model'
 import { z } from 'zod'
+import { structuredPlanEnd, validateStructuredSchedule, type StructuredPlanInput } from './structured-planning'
 
 export const prescription = z.object({
   instructions:z.string().min(1).max(1000), title:z.string().min(1).max(100), purpose:z.string().min(1).max(500),
@@ -98,8 +99,14 @@ export function buildPlan(p:Profile, start:string, weeks:number, raw:unknown, no
     throw new Error('The plan needs progressive loading. Retry generation.')
   return {sessions:sessions.sort((a,b)=>a.date.localeCompare(b.date)),explanation:plan.explanation}
 }
-export function replacementScope(state:Workspace,start:string) {
-  const affected=state.sessions.filter(s=>s.status!=='completed'&&s.date>=start)
+export function retainedSessions(state:Workspace,start:string,end?:string) {
+  return state.sessions.filter(s=>s.status==='completed'||s.date<start||(end!=null&&s.date>=end))
+}
+export function proposalEnd(proposal:Proposal) {
+  return proposal.planning&&proposal.weeks?structuredPlanEnd(proposal.revisions[0],proposal.weeks,proposal.planning.input):undefined
+}
+export function replacementScope(state:Workspace,start:string,end?:string) {
+  const affected=state.sessions.filter(s=>s.status!=='completed'&&s.date>=start&&(!end||s.date<end))
   return {count:affected.length,from:start,through:affected.map(s=>s.date).sort().at(-1)??start}
 }
 export function acceptPlan(state:Workspace, proposal:Proposal, start:string):Workspace {
@@ -107,15 +114,34 @@ export function acceptPlan(state:Workspace, proposal:Proposal, start:string):Wor
   if(proposal.version!==state.calendarVersion || proposal.state!=='pending') throw new Error('Calendar changed. Refresh the preview before accepting.')
   if(proposal.sessions.some(s=>s.date<start)) throw new Error('Invalid replacement dates.')
   const before=state.sessions
-  const after=[...before.filter(s=>!(s.status!=='completed'&&s.date>=start)),...proposal.sessions]
+  const retained=retainedSessions(state,start,proposalEnd(proposal))
+  if(proposal.planning&&proposal.weeks)validateStructuredSchedule(state.profile,start,proposal.weeks,proposal.planning.input,proposal.sessions,retained)
+  const after=[...retained,...proposal.sessions]
   return {...state,calendarVersion:state.calendarVersion+1,sessions:after,proposals:state.proposals.map(p=>p.id===proposal.id?{...p,state:'accepted'}:p),
     changes:[...state.changes,{id:uid(),date:new Date().toISOString(),description:'Training plan replacement',before,after}]}
+}
+function validateStructuredMoves(state:Workspace,sessions:Session[],moved:Session[]){
+  const planIds=new Set(moved.filter(s=>s.workout).map(s=>s.planId))
+  for(const planId of planIds){
+    const saved=state.proposals.find(p=>p.kind==='plan'&&p.state==='accepted'&&p.sessions.some(s=>s.planId===planId))
+    if(!saved?.planning||!saved.weeks)continue
+    const start=saved.revisions[0]
+    const plan=sessions.filter(s=>s.planId===planId)
+    const retained=sessions.filter(s=>s.planId!==planId)
+    validateStructuredSchedule(state.profile,start,saved.weeks,saved.planning.input,plan,retained)
+  }
 }
 export function reschedule(state:Workspace,id:string,date:string,now=new Date()):{sessions:Session[]; moved:Session[]} {
   const p=state.profile, today=localDate(p.timezone,now), target=state.sessions.find(s=>s.id===id)
   if(!target||target.status!=='planned') throw new Error('Only planned sessions can be moved.')
   if(!validDate(date)||date<today) throw new Error('Choose today or a future date.')
   if(p.days.length&&!p.days.includes(dayOfWeek(date))) throw new Error('Choose a preferred training day or update availability.')
+  if(target.workout){
+    const moved={...target,date}
+    const sessions=state.sessions.map(s=>s.id===id?moved:s)
+    validateStructuredMoves(state,sessions,[moved])
+    return {sessions,moved:date===target.date?[]:[moved]}
+  }
   const following=state.sessions.filter(s=>s.status==='planned'&&s.id!==id&&s.date>=target.date).sort((a,b)=>a.date.localeCompare(b.date))
   const ids=new Set([id,...following.map(s=>s.id)])
   const fixed=state.sessions.filter(s=>!ids.has(s.id)&&['planned','completed'].includes(s.status))
@@ -143,7 +169,10 @@ export function reschedule(state:Workspace,id:string,date:string,now=new Date())
     moved.push(candidate);cursor=candidate.date
   }
   const map=new Map(moved.map(s=>[s.id,s]))
-  return {sessions:state.sessions.map(s=>map.get(s.id)??s),moved:moved.filter(s=>state.sessions.find(old=>old.id===s.id)?.date!==s.date)}
+  const sessions=state.sessions.map(s=>map.get(s.id)??s)
+  const changed=moved.filter(s=>state.sessions.find(old=>old.id===s.id)?.date!==s.date)
+  validateStructuredMoves(state,sessions,changed)
+  return {sessions,moved:changed}
 }
 export function recordChange(state:Workspace,sessions:Session[],description:string):Workspace {
   return {...state,calendarVersion:state.calendarVersion+1,sessions,changes:[...state.changes,{id:uid(),date:new Date().toISOString(),description,before:state.sessions,after:sessions}]}

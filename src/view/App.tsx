@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Activity as ActivityIcon, ArrowDownToLine, ArrowRight, BarChart3, Bike, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, Database, FileUp, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, Plus, Settings2, ShieldCheck, Sparkles, Target, Timer, Upload, UserRound, Users, X } from 'lucide-react'
 import { addDays, localDate, profileErrors, uid, weekOf, type Activity, type ProfileId, type Proposal, type Session, type Workspace } from '../domain/model'
 import { activityDate, activityName, linkWorkout, matchCandidates, matchScore } from '../domain/activity-calendar'
-import { acceptPlan, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../domain/planning'
+import { proposalEnd, recordChange, replacementScope, reschedule, undoChange } from '../domain/planning'
+import { firstWeekLimits, structuredDose, structuredPlanEnd, workoutTargets } from '../domain/structured-planning'
 import { IndexedRepository, withBrowserLock } from '../infrastructure/storage'
 import { CloudAiProvider } from '../infrastructure/cloud-ai'
 import { SupabaseRepository, type SyncStatus } from '../infrastructure/cloud'
@@ -16,6 +17,7 @@ import { ProfileForm } from './ProfileForm'
 import { ActivityMetrics, Calendar, SessionDetails } from './Calendar'
 import { ActivityHistory, ImportHistory } from './History'
 import { useCloudQuery, usePagedCloudQuery } from './useCloudQuery'
+import { TrainingPlanForm } from './TrainingPlanForm'
 
 type Page='Dashboard'|'Calendar'|'Activities'|'Profile'|'Settings'
 type Modal='ai'|'import'|'workoutImport'|'match'|'activity'|'plan'|'proposal'|'session'|'move'|'ftp'|'restore'|'delete'|'analyze'|null
@@ -356,28 +358,31 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       </div>
     </Dialog>}
     {modal==='plan'&&<Dialog title="Create training plan" onClose={close}>
-      <PlanForm state={state} connected={!!apiKey} onConnect={()=>open('ai')} busy={busy} onGenerate={async(start,weeks)=>{
+      <TrainingPlanForm state={state} connected={!!apiKey} onConnect={()=>open('ai')} busy={busy} onGenerate={async(start,weeks,input)=>{
         setBusy(true);setError('')
-        try{const p=await service.plan(apiKey,start,weeks);showProposal(p)}catch(e){setError(errorText(e))}finally{setBusy(false)}
+        try{const p=await service.plan(apiKey,start,weeks,input);showProposal(p)}catch(e){setError(errorText(e))}finally{setBusy(false)}
       }}/>
       {error&&<Notice kind="error">{error}</Notice>}
     </Dialog>}
     {modal==='proposal'&&proposal&&<Dialog title={proposal.kind==='plan'?'Review training plan':'Review suggested changes'} onClose={close} wide>
       <div className="form-stack"><Notice kind={proposal.version===state.calendarVersion?'info':'error'}>{proposal.version===state.calendarVersion?'Review this proposal before applying it to your calendar.':'Your calendar changed. Refresh this proposal before accepting.'}</Notice>
         <p className="preserve">{proposal.explanation}</p>
-        {proposal.kind==='plan'&&<><h3>Interpreted constraints</h3><p>{state.profile.goal} · {state.profile.sessionsPerWeek??'Flexible'} sessions/week · {state.profile.hoursPerWeek??'Flexible'} hours/week · maximum {state.profile.maxMinutes} min</p>
-          <div className="inset"><strong>Replacement scope</strong><p>{(()=>{const scope=replacementScope(state,proposal.revisions[0]);return scope.count? `All ${scope.count} future uncompleted sessions from ${scope.from} through ${scope.through}, including any beyond this plan’s end, will be replaced.`:'No future uncompleted sessions will be replaced.'})()}</p></div>
+        {proposal.kind==='plan'&&<><h3>Interpreted constraints</h3><p>{proposal.planning?(proposal.planning.input.goal==='ftp'?'Improve FTP':'Gran fondo'):state.profile.goal} · {state.profile.sessionsPerWeek??'Flexible'} sessions/week · {state.profile.hoursPerWeek??'Flexible'} hours/week · maximum {state.profile.maxMinutes} min</p>
+          {proposal.planning&&<StructuredPlanSummary proposal={proposal} state={state}/>}
+          <div className="inset"><strong>Replacement scope</strong><p>{(()=>{const end=proposalEnd(proposal),scope=replacementScope(state,proposal.revisions[0],end);return scope.count? `${scope.count} uncompleted sessions from ${scope.from} through ${scope.through} will be replaced.`:'No existing uncompleted sessions will be replaced.'})()}</p></div>
         </>}
         {proposal.kind==='adaptation'&&<h3>Before and after</h3>}
-        <div className="preview-list">{proposal.sessions.map((s,i)=><div className="preview-row" key={s.id}><span className={'kind-box '+s.kind}><KindIcon kind={s.kind}/></span><div><strong>{s.title}</strong><small>{formatDate(s.date)} · {s.intensity} · {duration(s.minutes)}</small><small>{s.purpose}</small>{s.instructions&&<small>{s.instructions}</small>}
+        <div className="preview-list">{proposal.sessions.map(s=><div className="preview-row" key={s.id}><span className={'kind-box '+s.kind}><KindIcon kind={s.kind}/></span><div><strong>{s.title}</strong><small>{formatDate(s.date)} · {s.intensity} · {duration(s.minutes)}</small><small>{s.purpose}</small>{s.instructions&&<small>{s.instructions}</small>}
           {proposal.kind==='adaptation'&&<small>Before: {duration(state.sessions.find(x=>x.id===s.id)?.minutes??0)}</small>}
-          <small>{s.warmup}m warm-up · {s.main}m main · {s.recovery}m recovery · {s.cooldown}m cool-down</small></div></div>)}</div>
-        {proposal.kind==='plan'&&<div className="inset"><strong>Weekly totals</strong>{Array.from(new Set(proposal.sessions.map(s=>weekOf(s.date,state.profile.weekStart)))).map(w=><p key={w}>Week of {formatDate(w)} · {duration(proposal.sessions.filter(s=>weekOf(s.date,state.profile.weekStart)===w).reduce((n,s)=>n+s.minutes,0))}</p>)}</div>}
+          {s.workout?workoutTargets(s.workout,s.ftp).map((text,index)=><small key={index}>{text}</small>):<small>{s.warmup}m warm-up · {s.main}m main · {s.recovery}m recovery · {s.cooldown}m cool-down</small>}</div></div>)}</div>
+        {proposal.kind==='plan'&&!proposal.planning&&<div className="inset"><strong>Weekly totals</strong>{Array.from(new Set(proposal.sessions.map(s=>weekOf(s.date,state.profile.weekStart)))).map(w=><p key={w}>Week of {formatDate(w)} · {duration(proposal.sessions.filter(s=>weekOf(s.date,state.profile.weekStart)===w).reduce((n,s)=>n+s.minutes,0))}</p>)}</div>}
         {proposal.kind==='adaptation'&&<><label>Challenge this suggestion<textarea value={challenge} onChange={e=>setChallenge(e.target.value)} rows={2}/><small>Revising sends this challenge and the saved note to OpenAI.</small></label>
           <button className="secondary fit" disabled={!apiKey||busy||!challenge.trim()} onClick={()=>run(async()=>{setBusy(true);try{const p=await service.suggestion(apiKey,proposal.noteId!,challenge,proposal.id);showProposal(p)}finally{setBusy(false)}})}>Revise suggestion</button></>}
         {proposal.version!==state.calendarVersion&&<button className="secondary fit" disabled={!apiKey||busy} onClick={()=>run(async()=>{
           setBusy(true);try{
-            const p=proposal.kind==='plan'?await service.plan(apiKey,proposal.revisions[0],(proposal.weeks??Math.max(1,Math.floor((Date.parse(proposal.sessions.map(s=>s.date).sort().at(-1)!)-Date.parse(proposal.revisions[0]))/604800000)+1))):await service.suggestion(apiKey,proposal.noteId!,challenge,proposal.id)
+            const p=proposal.kind==='plan'?await service.plan(apiKey,proposal.revisions[0],
+              proposal.weeks??Math.max(1,Math.floor((Date.parse(proposal.sessions.map(s=>s.date).sort().at(-1)!)-Date.parse(proposal.revisions[0]))/604800000)+1),
+              proposal.planning?.input):await service.suggestion(apiKey,proposal.noteId!,challenge,proposal.id)
             if(proposal.kind==='plan')await service.cancel(proposal.id)
             showProposal(p)
           }finally{setBusy(false)}
@@ -393,7 +398,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
         onMove={async date=>{const preview=reschedule(state,selected.id,date);setMoveDate(date);setMoveVersion(state.calendarVersion);setMovePreview(preview);open('move')}}/>
     </Dialog>}
     {modal==='move'&&movePreview&&<Dialog title="Review schedule move" onClose={close}>
-      <div className="form-stack"><p>Moving to {moveDate} will rearrange the following planned sessions to preserve order and recovery.</p>
+      <div className="form-stack"><p>Review the schedule changes for the move to {moveDate}.</p>
         {movePreview.moved.map(s=><div className="preview-row" key={s.id}><KindIcon kind={s.kind}/><div><strong>{s.title}</strong><small>{state.sessions.find(x=>x.id===s.id)?.date} → {s.date}</small></div></div>)}
         <div className="button-row"><button className="primary" onClick={()=>run(async()=>{
           const expected=moveVersion
@@ -459,20 +464,32 @@ function ConsentAction({busy,label,onClick}:{busy:boolean;label:string;onClick:(
   return <><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sending this information to OpenAI.</label>
     <button className="primary fit" disabled={!consent||busy} onClick={onClick}><Sparkles size={16}/> {busy?'Working…':label}</button></>
 }
-function PlanForm({state,connected,onConnect,onGenerate,busy}:{state:Workspace;connected:boolean;onConnect:()=>void;onGenerate:(s:string,w:number)=>Promise<void>;busy:boolean}){
-  const today=localDate(state.profile.timezone)
-  const [start,setStart]=useState(today),[weeks,setWeeks]=useState(8),[consent,setConsent]=useState(false),[error,setError]=useState('')
-  const submit=async(e:React.FormEvent)=>{e.preventDefault();try{validateStart(state.profile,start,weeks);await onGenerate(start,weeks)}catch(e){setError(errorText(e))}}
-  return <form className="form-stack" onSubmit={submit}>
-    <p>Set the training block dates. You will review the generated sessions before anything changes.</p>
-    <label>Start date<input type="date" min={today} value={start} onChange={e=>setStart(e.target.value)} required/></label>
-    <label>Duration (weeks)<input type="number" min="1" max="12" value={weeks} onChange={e=>setWeeks(Number(e.target.value))} required/></label>
-    <div className="inset"><strong>Information shared with OpenAI</strong><p>Goal, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed unlinked sessions. Imported activities and sensor data are excluded. </p></div>
-    {!connected?<><Notice>A validated credential is required to generate a plan.</Notice><button type="button" className="secondary fit" onClick={onConnect}>Configure credential</button></>:<>
-      <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sharing this information with OpenAI. Requests may incur charges.</label>
-      <button className="primary fit" disabled={!consent||busy}><Sparkles size={16}/> {busy?'Generating…':'Generate preview'}</button></>}
-    {error&&<Notice kind="error">{error}</Notice>}
-  </form>
+function StructuredPlanSummary({proposal,state}:{proposal:Proposal;state:Workspace}){
+  const {input,gap,progressMarker}=proposal.planning!
+  const start=proposal.revisions[0], weeks=proposal.weeks??1, end=structuredPlanEnd(start,weeks,input)
+  const limits=firstWeekLimits(state.profile,input)
+  const rows=Array.from({length:weeks},(_,index)=>{
+    const from=addDays(start,index*7),to=addDays(from,7)
+    const sessions=proposal.sessions.filter(s=>s.date>=from&&s.date<to)
+    return {from,dose:structuredDose(sessions,limits.longest),strength:sessions.filter(s=>s.kind==='strength').reduce((n,s)=>n+s.minutes,0)}
+  })
+  const first=rows[0].dose
+  const firstWithCompleted=structuredDose([...proposal.sessions.filter(s=>s.date<addDays(start,7)),
+    ...state.sessions.filter(s=>s.status==='completed'&&s.date>=start&&s.date<addDays(start,7))],limits.longest)
+  const event=input.event
+  return <div className="inset">
+    <p><strong>Training gap</strong> {gap}</p>
+    <p><strong>Progress check</strong> {progressMarker}</p>
+    {event&&<p><strong>Event</strong> {formatDate(event.date,{month:'long',day:'numeric',year:'numeric'})} · {event.distanceKm} km · {event.elevationM} m climbing
+      {event.date>end?' · This block ends before the event. Review progress before scheduling the event-specific build and taper.':' · Event day is reserved.'}</p>}
+    {event&&event.date>end&&<p><strong>Roadmap to the event</strong> Complete this block and review by {formatDate(addDays(end,-1))}. Use the next block to rehearse event pacing, fueling and climbing. Reserve the final days before {formatDate(event.date)} for a taper.</p>}
+    {event&&event.expectedMinutes>state.profile.maxMinutes&&<p>The longest available training slot is shorter than the expected event duration. This preview uses shorter practice rides.</p>}
+    <p><strong>Week 1 scheduled and completed / limit</strong> {duration(firstWithCompleted.minutes)} / {duration(limits.minutes)} cycling · {duration(firstWithCompleted.longest)} / {duration(limits.longest)} longest ride · {firstWithCompleted.demandingDays} / {limits.demandingDays} hard days</p>
+    <p>{firstWithCompleted.threshold+firstWithCompleted.tempo} / {limits.threshold} min tempo or threshold · {firstWithCompleted.high} / {limits.high} min VO₂
+      {firstWithCompleted.minutes>first.minutes?` · Includes ${duration(firstWithCompleted.minutes-first.minutes)} already completed.`:''}</p>
+    <strong>Weekly totals</strong>
+    {rows.map(({from,dose,strength})=><p key={from}>From {formatDate(from)} · {duration(dose.minutes)} cycling · {duration(strength)} strength · {dose.demandingDays} hard rides</p>)}
+  </div>
 }
 function FtpForm({state,onSave}:{state:Workspace;onSave:(w:number,a:boolean)=>Promise<void>}){
   const [watts,setWatts]=useState(state.profile.ftp??''),[apply,setApply]=useState(false),[error,setError]=useState('')
@@ -482,7 +499,7 @@ function FtpForm({state,onSave}:{state:Workspace;onSave:(w:number,a:boolean)=>Pr
 
     <label>FTP (watts)<input type="number" min="50" max="700" value={watts} onChange={e=>setWatts(e.target.value===''?'':Number(e.target.value))} required/></label>
     <label className="check"><input type="checkbox" checked={apply} onChange={e=>setApply(e.target.checked)}/> Update eligible future cycling targets</label>
-    {apply&&<div className="inset"><strong>Target preview</strong>{future.map(s=>{const m=s.intensity.match(/\((\d+)% FTP\)/);return <p key={s.id}>{s.date} · {s.title} · {s.intensity} → {m?Math.round(Number(watts)*Number(m[1])/100)+' W':'unchanged (RPE)'}</p>})}</div>}
+    {apply&&<div className="inset"><strong>Target preview</strong>{future.map(s=>{const m=s.intensity.match(/\((\d+)% FTP\)/);return <p key={s.id}>{s.date} · {s.title} · {s.workout&&s.ftp?workoutTargets(s.workout,Number(watts)).join(' · '):m?Math.round(Number(watts)*Number(m[1])/100)+' W':'unchanged (RPE)'}</p>})}</div>}
     <button className="primary fit">{apply?'Confirm FTP and target updates':'Confirm FTP value'}</button>{error&&<Notice kind="error">{error}</Notice>}
   </form>
 }

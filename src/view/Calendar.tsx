@@ -4,6 +4,7 @@ import { addDays, dayOfWeek, localDate, weekOf, type Activity, type Session, typ
 import { activityDate, activityName, activitySeconds, activitySource, calendarActivities } from '../domain/activity-calendar'
 import { DAYS, duration, formatDate, KindIcon, Pill } from './ui'
 import { useCloudQuery } from './useCloudQuery'
+import { workoutTargets } from '../domain/structured-planning'
 export function SourceFlag({activity}:{activity:Activity}){
   const source=activitySource(activity)
   return source?<span className={'source-flag '+source.toLowerCase()}><Flag size={12} aria-hidden="true"/>{source}</span>:null
@@ -86,6 +87,7 @@ export function SessionDetails({session,state,activityOptions,optionPage=1,optio
   return <div className="form-stack">
     <div className="detail-meta"><Pill tone={session.kind}><KindIcon kind={session.kind}/> {session.kind}</Pill><Pill>{session.status}</Pill><Pill>{formatDate(session.date,{weekday:'long',month:'short',day:'numeric'})}</Pill></div>
     <p>{session.purpose}</p>{session.instructions&&<p>{session.instructions}</p>}<div className="detail-grid">{[['Duration',duration(session.minutes)],['Intensity',session.intensity],['Warm-up',session.warmup+' min'],['Main work',session.main+' min'],['Recovery',session.recovery+' min'],['Cool-down',session.cooldown+' min']].map(([a,b])=><div key={a}><small>{a}</small><strong>{b}</strong></div>)}</div>
+    {session.workout&&<div className="inset"><strong>Workout steps</strong><ol>{workoutTargets(session.workout,session.ftp).map((target,index)=><li key={index}>{target}</li>)}</ol></div>}
     {session.status==='planned'&&<form className="inline-form" onSubmit={e=>{e.preventDefault();run(()=>onMove(date))}}><label>Move to date<input type="date" min={localDate(state.profile.timezone)} value={date} onChange={e=>setDate(e.target.value)} required/></label><button className="secondary">Preview move</button></form>}
     <label>Session status<select value={session.status} onChange={e=>run(()=>onStatus(e.target.value as Session['status']))}>{['planned','completed','skipped','canceled'].map(s=><option key={s}>{s}</option>)}</select></label>
     {session.status==='planned'&&!session.activityId&&<button className="secondary fit" onClick={onImport}>Import completed activity</button>}

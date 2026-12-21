@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { GOALS, validDate, type ProfileId, type Workspace } from '../domain/model'
+import { planningMetadataSchema, planInputSchema, structuredWorkoutSchema } from '../domain/structured-planning'
 const str=z.string().max(10000), n=z.number().finite(), opt=n.optional(), id=z.string().min(1).max(200)
 const profile=z.object({id:z.string().min(1).max(200),displayName:z.string().max(80).optional(),gender:z.enum(['','male','female']),age:n.nullable(),weight:n.nullable(),ftp:n.nullable(),
   goal:z.enum(['',...GOALS]),customGoal:str,sessionsPerWeek:n.nullable(),hoursPerWeek:n.nullable(),days:z.array(n).max(7),
@@ -14,16 +15,16 @@ const activity=z.object({id,fingerprint:str,source:str,sourceId:str.optional(),s
   samples:z.array(sample).max(1000000),permissions:z.enum(['local-only','cloud-no-ai']),filename:str})
 const session=z.object({id,planId:id,date:str,timezone:str,title:str,purpose:str,kind:z.enum(['cycling','strength','recovery']),
   focus:z.enum(['upper','lower']).optional(),minutes:n,warmup:n,main:n,recovery:n,cooldown:n,intensity:str,rpe:n,ftp:n.nullable(),
-  status:z.enum(['planned','completed','skipped','canceled']),activityId:id.optional(),instructions:str.optional()})
+  status:z.enum(['planned','completed','skipped','canceled']),activityId:id.optional(),instructions:str.optional(),workout:structuredWorkoutSchema.optional()})
 const job=z.object({id,created:str,state:z.enum(['queued','processing','completed','partially completed','interrupted','failed']),total:n,
   source:str.optional(),doneIndexes:z.array(n).optional(),manifest:z.array(z.object({name:str,size:n})).optional(),files:z.array(z.object({name:str,status:z.enum(['imported','duplicate','possible duplicate','unsupported','failed']),message:str,activityId:id.optional(),batchIndex:opt}))})
 const proposal=z.object({id,version:n,noteId:id.optional(),kind:z.enum(['plan','adaptation']),explanation:str,sessions:z.array(session),created:str,
-  state:z.enum(['pending','accepted','canceled']),revisions:z.array(str),weeks:opt,requestId:id.optional()})
+  state:z.enum(['pending','accepted','canceled']),revisions:z.array(str),weeks:opt,requestId:id.optional(),planning:planningMetadataSchema.optional()})
 const workspace=z.object({schema:z.literal(2),id:z.string().min(1).max(200),version:n,calendarVersion:n,profile,
   activities:z.array(activity),pendingDuplicates:z.array(activity),sessions:z.array(session),
   notes:z.array(z.object({id,sessionId:id,text:str,updated:str})),ftpHistory:z.array(z.object({watts:n,date:str})),
   imports:z.array(job),proposals:z.array(proposal),changes:z.array(z.object({id,date:str,description:str,before:z.array(session),after:z.array(session),undone:z.boolean().optional()})),
-  requests:z.array(z.object({id,kind:str,state:z.enum(['processing','completed','failed','unknown']),date:str,context:z.object({calendarVersion:n,start:str.optional(),weeks:opt,noteId:id.optional(),challenge:str.optional()}).optional()}))})
+  requests:z.array(z.object({id,kind:str,state:z.enum(['processing','completed','failed','unknown']),date:str,context:z.object({calendarVersion:n,start:str.optional(),weeks:opt,noteId:id.optional(),challenge:str.optional(),planningInput:planInputSchema.optional()}).optional()}))})
 export function exportBackup(state:Workspace):string {
   // Parsing strips unknown fields, including any accidental credential properties.
   return JSON.stringify({format:'veloflow',schema:2,exported:new Date().toISOString(),workspace:workspace.parse(state)})

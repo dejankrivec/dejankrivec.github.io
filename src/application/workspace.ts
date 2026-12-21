@@ -1,6 +1,7 @@
 import { localDate, uid, type Activity, type AiProvider, type Profile, type ProfileId, type Repository, type Workspace, type Proposal, type AiRequest } from '../domain/model'
-import { acceptPlan, buildPlan, recordChange, replacementScope } from '../domain/planning'
-import { acceptAdaptation, analyzeNote, buildAdaptation, generatePlan, saveNote } from './training'
+import { acceptPlan, buildPlan, recordChange, replacementScope, retainedSessions, validateStart } from '../domain/planning'
+import { buildStructuredPlan, structuredPlanEnd, validateStructuredInput, type StructuredPlanInput } from '../domain/structured-planning'
+import { acceptAdaptation, analyzeNote, buildAdaptation, generatePlan, generateStructuredPlan, saveNote } from './training'
 
 export type Exclusive = <T>(name:string,work:()=>Promise<T>)=>Promise<T>
 export class WorkspaceService {
@@ -56,12 +57,20 @@ export class WorkspaceService {
       throw e
     }
   }
-  async plan(key:string,start:string,weeks:number){
+  async plan(key:string,start:string,weeks:number,input?:StructuredPlanInput){
     const snapshot=this.state
+    if(!key)throw new Error('Configure and validate an AI credential first.')
+    validateStart(snapshot.profile,start,weeks)
+    if(input)validateStructuredInput(snapshot.profile,start,weeks,input)
     let requestId=''
-    const result=await this.request('Plan generation',id=>{requestId=id;return generatePlan(this.ai,key,snapshot.profile,start,weeks,new Date(),snapshot.sessions,id)},{calendarVersion:snapshot.calendarVersion,start,weeks})
+    const result=await this.request('Plan generation',id=>{
+      requestId=id
+      return input?generateStructuredPlan(this.ai,key,snapshot,start,weeks,input,id):
+        generatePlan(this.ai,key,snapshot.profile,start,weeks,new Date(),snapshot.sessions,id)
+    },{calendarVersion:snapshot.calendarVersion,start,weeks,planningInput:input})
     const p:Proposal={id:uid(),version:snapshot.calendarVersion,kind:'plan',explanation:result.explanation,
-      sessions:result.sessions,weeks,requestId,created:new Date().toISOString(),state:'pending',revisions:[start]}
+      sessions:result.sessions,weeks,requestId,created:new Date().toISOString(),state:'pending',revisions:[start],
+      ...('planning' in result?{planning:result.planning as Proposal['planning']}:{})}
     await this.update(s=>({...s,proposals:[...s.proposals,p]}))
     return p
   }
@@ -101,9 +110,15 @@ export class WorkspaceService {
       if(!context)throw new Error('The saved request has no recovery context. Generate a new preview.')
       let proposal:Proposal
       if(request.kind==='Plan generation'&&context.start&&context.weeks){
-        const result=buildPlan(s.profile,context.start,context.weeks,raw)
+        const {start,weeks,planningInput}=context
+        if(planningInput&&s.calendarVersion!==context.calendarVersion)throw new Error('Calendar changed. Generate a new plan preview.')
+        validateStart(s.profile,start,weeks)
+        const result=planningInput?
+          buildStructuredPlan(s.profile,start,weeks,planningInput,raw,retainedSessions(s,start,structuredPlanEnd(start,weeks,planningInput))):
+          buildPlan(s.profile,start,weeks,raw)
         proposal={id:uid(),kind:'plan',version:context.calendarVersion,explanation:result.explanation,sessions:result.sessions,weeks:context.weeks,
-          state:'pending',created:new Date().toISOString(),revisions:[context.start],requestId}
+          state:'pending',created:new Date().toISOString(),revisions:[context.start],requestId,
+          ...('planning' in result?{planning:result.planning as Proposal['planning']}:{})}
       }else{
         const note=s.notes.find(n=>n.id===context.noteId)
         if(!note)throw new Error('The original note is missing. Generate a new suggestion.')
@@ -120,6 +135,7 @@ export class WorkspaceService {
       if(applyFuture){
         const sessions=s.sessions.map(x=>{
           if(x.status!=='planned'||x.date<today||x.kind!=='cycling')return x
+          if(x.workout&&x.ftp)return {...x,ftp:watts}
           const match=x.intensity.match(/\((\d+)% FTP\)/)
           return match?{...x,ftp:watts,intensity:Math.round(watts*Number(match[1])/100)+' W ('+match[1]+'% FTP)'}:x
         })
