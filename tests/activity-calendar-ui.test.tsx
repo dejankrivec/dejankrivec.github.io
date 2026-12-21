@@ -8,6 +8,15 @@ import type { Activity } from '../src/domain/model'
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true
 
 describe('calendar activity cards',()=>{
+  it('requests three weeks and the visible month grid when navigating',async()=>{
+    vi.useFakeTimers();vi.setSystemTime(new Date('2030-01-01T12:00:00Z'))
+    const el=document.createElement('div'),root=createRoot(el),load=vi.fn(async()=>[])
+    await act(async()=>root.render(<Calendar state={ready()} onSession={()=>{}} onActivity={()=>{}} loadRange={load}/>))
+    expect(load).toHaveBeenCalledWith('2029-12-24','2030-01-14','UTC')
+    await act(async()=>[...el.querySelectorAll('button')].find(b=>b.textContent==='Month')!.click())
+    expect(load).toHaveBeenLastCalledWith('2029-12-31','2030-02-04','UTC')
+    await act(async()=>root.unmount());vi.useRealTimers()
+  })
   it('shows imported and linked rides once in week and month views',async()=>{
     vi.useFakeTimers();vi.setSystemTime(new Date('2030-01-01T12:00:00Z'))
     const s=ready(),base:Activity={id:'a',fingerprint:'a',source:'Strava',sport:'cycling',start:'2030-01-01T10:00:00Z',

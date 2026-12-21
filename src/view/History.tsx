@@ -30,11 +30,15 @@ function useHeadingNavigation(setPage:(n:number)=>void){
   const go=(n:number)=>{setPage(n);heading.current?.focus({preventScroll:true});heading.current?.scrollIntoView?.({block:'start',behavior:'smooth'})}
   return {heading,go}
 }
-export function ActivityHistory({state,activities,reset,onMatch}:{state:Workspace;activities:Activity[];reset:number;onMatch:(a:Activity,id:string)=>void}){
-  const range=usePages(activities.length,20,reset),{heading,go}=useHeadingNavigation(range.setPage)
-  return <section className="panel"><div className="panel-title"><h2 ref={heading} tabIndex={-1}><ActivityIcon size={19}/> Activity history</h2><Pill>{activities.length} activities</Pill></div>
-    {activities.length?activities.slice(range.start,range.end).map(a=>{const candidates=matchCandidates(state,a),linked=state.sessions.find(s=>s.activityId===a.id&&s.status!=='canceled');return <div className="list-row static-row" key={a.id}><span className="kind-box cycling"><Bike size={18}/></span><span><strong>{activityName(a)}</strong><small>{activityDate(a,state.profile.timezone)} · {a.sport}</small><SourceFlag activity={a}/>{linked&&<small>Linked to {linked.title}</small>}</span><span className="row-end">{a.distance!=null?(a.distance/1000).toFixed(1)+' km':'Distance unavailable'} · {a.averagePower!=null?Math.round(a.averagePower)+' W':'No power'}</span>{candidates.length>0&&<button className="secondary" onClick={()=>onMatch(a,candidates[0].id)}>Review match</button>}</div>}):<Empty title="No activities imported">Export a ride from Strava or MyWhoosh, then import the file here.</Empty>}
-    <Pagination label="Activity history" total={activities.length} range={range} onPage={go}/>
+type RemotePaging={page:number;total:number;setPage:(n:number)=>void;error?:string;loading?:boolean}
+export function ActivityHistory({state,activities,reset,onMatch,paging}:{state:Workspace;activities:Activity[];reset:number;onMatch:(a:Activity,id:string)=>void;paging?:RemotePaging}){
+  const local=usePages(activities.length,20,reset),range=paging?{...pageRange(paging.total,20,paging.page),setPage:paging.setPage}:local
+  const {heading,go}=useHeadingNavigation(range.setPage),total=paging?.total??activities.length
+  const visible=paging?activities:activities.slice(range.start,range.end)
+  return <section className="panel"><div className="panel-title"><h2 ref={heading} tabIndex={-1}><ActivityIcon size={19}/> Activity history</h2><Pill>{total} activities</Pill></div>
+    {paging?.error&&<p role="alert">{paging.error}</p>}{paging?.loading&&<p role="status">Loading activities…</p>}
+    {visible.length?visible.map(a=>{const candidates=matchCandidates(state,a),linked=state.sessions.find(s=>s.activityId===a.id&&s.status!=='canceled');return <div className="list-row static-row" key={a.id}><span className="kind-box cycling"><Bike size={18}/></span><span><strong>{activityName(a)}</strong><small>{activityDate(a,state.profile.timezone)} · {a.sport}</small><SourceFlag activity={a}/>{linked&&<small>Linked to {linked.title}</small>}</span><span className="row-end">{a.distance!=null?(a.distance/1000).toFixed(1)+' km':'Distance unavailable'} · {a.averagePower!=null?Math.round(a.averagePower)+' W':'No power'}</span>{candidates.length>0&&<button className="secondary" onClick={()=>onMatch(a,candidates[0].id)}>Review match</button>}</div>}):!paging?.loading&&!paging?.error&&<Empty title="No activities imported">Export a ride from Strava or MyWhoosh, then import the file here.</Empty>}
+    <Pagination label="Activity history" total={total} range={range} onPage={go}/>
   </section>
 }
 function FileResults({job}:{job:ImportJob}){
@@ -50,13 +54,15 @@ function ImportEntry({job,actions}:{job:ImportJob;actions:(j:ImportJob)=>ReactNo
     {actions(job)}
   </div>
 }
-export function ImportHistory({jobs,reset,actions}:{jobs:ImportJob[];reset:number;actions:(j:ImportJob)=>ReactNode}){
+export function ImportHistory({jobs,reset,actions,paging,activeJobs,onJump}:{jobs:ImportJob[];reset:number;actions:(j:ImportJob)=>ReactNode;paging?:RemotePaging;activeJobs?:ImportJob[];onJump?:(id:string)=>void}){
   const ordered=[...jobs].sort((a,b)=>b.created.localeCompare(a.created)||a.id.localeCompare(b.id))
-  const range=usePages(ordered.length,10,reset),{heading,go}=useHeadingNavigation(range.setPage)
+  const local=usePages(ordered.length,10,reset),range=paging?{...pageRange(paging.total,10,paging.page),setPage:paging.setPage}:local,{heading,go}=useHeadingNavigation(range.setPage)
   const active=ordered.map((j,i)=>({j,page:Math.floor(i/10)+1})).filter(({j})=>['interrupted','processing','queued'].includes(j.state))
-  return <section className="panel below"><div className="panel-title"><h2 ref={heading} tabIndex={-1}>Import history</h2><Pill>{jobs.length} imports</Pill></div>
-    {active.length>0&&<div className="notice"><div><strong>Imports requiring attention</strong>{active.map(({j,page})=><button className="text-btn" key={j.id} onClick={()=>go(page)}>{new Date(j.created).toLocaleString()} · {j.state} · View page {page}</button>)}</div></div>}
-    {ordered.length?ordered.slice(range.start,range.end).map(j=><ImportEntry key={j.id} job={j} actions={actions}/>):<p className="muted">Import results will appear here.</p>}
-    <Pagination label="Import history" total={jobs.length} range={range} onPage={go}/>
+  const total=paging?.total??jobs.length,visible=paging?ordered:ordered.slice(range.start,range.end)
+  return <section className="panel below"><div className="panel-title"><h2 ref={heading} tabIndex={-1}>Import history</h2><Pill>{total} imports</Pill></div>
+    {activeJobs?.length?<div className="notice"><div><strong>Imports requiring attention</strong>{activeJobs.map(j=><button className="text-btn" key={j.id} onClick={()=>onJump?.(j.id)}>{new Date(j.created).toLocaleString()} · {j.state} · View import</button>)}</div></div>:!paging&&active.length>0?<div className="notice"><div><strong>Imports requiring attention</strong>{active.map(({j,page})=><button className="text-btn" key={j.id} onClick={()=>go(page)}>{new Date(j.created).toLocaleString()} · {j.state} · View page {page}</button>)}</div></div>:null}
+    {paging?.error&&<p role="alert">{paging.error}</p>}{paging?.loading&&<p role="status">Loading imports…</p>}
+    {visible.length?visible.map(j=><ImportEntry key={j.id} job={j} actions={actions}/>):!paging?.loading&&!paging?.error&&<p className="muted">Import results will appear here.</p>}
+    <Pagination label="Import history" total={total} range={range} onPage={go}/>
   </section>
 }

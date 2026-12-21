@@ -9,6 +9,7 @@ const profile=z.object({id:z.string().min(1).max(200),displayName:z.string().max
 const sample=z.object({time:str,watts:opt,heartRate:opt,cadence:opt,altitude:opt,distance:opt})
 const activity=z.object({id,fingerprint:str,source:str,sourceId:str.optional(),sport:str,start:str,sourceTimezone:str.optional(),
   name:z.string().max(200).optional(),tss:z.number().finite().min(0).optional(),
+  sampleCount:z.number().int().min(0).optional(),
   elapsed:opt,moving:opt,distance:opt,elevation:opt,averagePower:opt,averageHeartRate:opt,averageCadence:opt,
   samples:z.array(sample).max(1000000),permissions:z.enum(['local-only','cloud-no-ai']),filename:str})
 const session=z.object({id,planId:id,date:str,timezone:str,title:str,purpose:str,kind:z.enum(['cycling','strength','recovery']),

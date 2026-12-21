@@ -2,18 +2,21 @@ import { newWorkspace, type Workspace } from '../domain/model'
 import { exportBackup, validateBackup } from './backup'
 
 export interface CloudRecord { key:string; value:unknown }
-export function encodeRecords(input:Workspace):CloudRecord[] {
+export function encodeRecords(input:Workspace,partial=false):CloudRecord[] {
   const state=JSON.parse(exportBackup(input)).workspace as Workspace
   const {version,activities,pendingDuplicates,sessions,notes,ftpHistory,imports,proposals,changes,requests,...meta}=state
   const lists={activities,pendingDuplicates,sessions,notes,imports,proposals,changes,requests}
   const order=Object.fromEntries(Object.entries(lists).map(([k,v])=>[k,v.map(x=>x.id)]))
+  if(partial)for(const kind of ['activities','pendingDuplicates','imports'])delete order[kind]
   const records:CloudRecord[]=[{key:'meta',value:{...meta,order}}]
   for(const [kind,list] of Object.entries(lists)){
     for(const entry of list){
       const value=structuredClone(entry)
       if('samples' in value){
         const samples=value.samples
-        Object.assign(value,{sampleCount:samples.length})
+        const sampleCount=samples.length||value.sampleCount||0
+        delete value.sampleCount
+        Object.assign(value,{sampleCount})
         value.samples=[]
         value.permissions='cloud-no-ai'
         // Fixed-size chunks keep request and row sizes bounded.
@@ -26,7 +29,7 @@ export function encodeRecords(input:Workspace):CloudRecord[] {
   ftpHistory.forEach((value,i)=>records.push({key:'ftpHistory/'+String(i).padStart(6,'0'),value}))
   return records.sort((a,b)=>a.key.localeCompare(b.key))
 }
-export function decodeRecords(id:string,version:number,records:CloudRecord[]):Workspace {
+export function decodeRecords(id:string,version:number,records:CloudRecord[],partial=false):Workspace {
   if(!records.length)return {...newWorkspace(id),version}
   const meta=records.find(r=>r.key==='meta')
   if(!meta)throw new Error('Cloud records are incomplete. Refresh before continuing.')
@@ -41,7 +44,7 @@ export function decodeRecords(id:string,version:number,records:CloudRecord[]):Wo
   for(const kind of ['activities','pendingDuplicates'] as const)
     for(const a of state[kind]){
       a.samples=records.filter(r=>r.key.startsWith(kind+'/'+a.id+'/samples/')).sort((a,b)=>a.key.localeCompare(b.key)).flatMap(r=>r.value as typeof a.samples)
-      if((a as typeof a & {sampleCount?:number}).sampleCount!==a.samples.length)throw new Error('Activity samples are incomplete. Refresh your data before analysis.')
+      if(a.sampleCount!==a.samples.length&&(!partial||a.samples.length>0))throw new Error('Activity samples are incomplete. Refresh your data before analysis.')
     }
   return validateBackup(JSON.stringify({format:'veloflow',schema:2,workspace:state}),id)
 }

@@ -1,4 +1,4 @@
-import { localDate, uid, type AiProvider, type Profile, type ProfileId, type Repository, type Workspace, type Proposal, type AiRequest } from '../domain/model'
+import { localDate, uid, type Activity, type AiProvider, type Profile, type ProfileId, type Repository, type Workspace, type Proposal, type AiRequest } from '../domain/model'
 import { acceptPlan, buildPlan, recordChange, replacementScope } from '../domain/planning'
 import { acceptAdaptation, analyzeNote, buildAdaptation, generatePlan, saveNote } from './training'
 
@@ -23,6 +23,20 @@ export class WorkspaceService {
     const operation=this.queue.then(()=>this.open())
     this.queue=operation.catch(()=>{})
     return operation
+  }
+  includeActivities(activities:Activity[]):Promise<Workspace>{
+    const operation=this.queue.then(async()=>{
+      const repo=this.repo as Repository & {includeActivities:(a:Activity[])=>Promise<Workspace>}
+      this.state=await repo.includeActivities(activities);this.notify(this.state);return this.state
+    })
+    this.queue=operation.catch(()=>{});return operation
+  }
+  replace(state:Workspace,expected:number):Promise<Workspace>{
+    const operation=this.queue.then(async()=>{
+      const repo=this.repo as Repository & {replace:(s:Workspace,v:number)=>Promise<Workspace>}
+      this.state=await repo.replace(state,expected);this.notify(this.state);return this.state
+    })
+    this.queue=operation.catch(()=>{});return operation
   }
   async profile(p:Profile){
     return this.update(s=>({...s,profile:p}))

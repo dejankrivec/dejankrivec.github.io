@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, CalendarDays, Flag } from 'lucide-react'
 import { addDays, dayOfWeek, localDate, weekOf, type Activity, type Session, type Workspace } from '../domain/model'
 import { activityDate, activityName, activitySeconds, activitySource, calendarActivities } from '../domain/activity-calendar'
 import { DAYS, duration, formatDate, KindIcon, Pill } from './ui'
+import { useCloudQuery } from './useCloudQuery'
 export function SourceFlag({activity}:{activity:Activity}){
   const source=activitySource(activity)
   return source?<span className={'source-flag '+source.toLowerCase()}><Flag size={12} aria-hidden="true"/>{source}</span>:null
@@ -11,15 +12,19 @@ export function ActivityMetrics({activity}:{activity:Activity}){
   const seconds=activitySeconds(activity)
   return <><small>{seconds==null?'Duration unavailable':duration(Math.round(seconds/60))}{activity.tss!=null?' · '+Math.round(activity.tss)+' TSS':''}</small><SourceFlag activity={activity}/></>
 }
-export function Calendar({state,onSession,onActivity,compact=false}:{state:Workspace;onSession:(s:Session)=>void;onActivity:(a:Activity)=>void;compact?:boolean}){
+export function Calendar({state,onSession,onActivity,loadRange,queryVersion=state.version,compact=false}:{state:Workspace;onSession:(s:Session)=>void;onActivity:(a:Activity)=>void;loadRange?:(from:string,to:string,timezone:string)=>Promise<Activity[]>;queryVersion?:number;compact?:boolean}){
   const today=localDate(state.profile.timezone)
   const [anchor,setAnchor]=useState(today),[view,setView]=useState<'week'|'month'>('week')
   const first=view==='week'?weekOf(anchor,state.profile.weekStart):weekOf(anchor.slice(0,7)+'-01',state.profile.weekStart)
   const monthEnd=()=>{const d=new Date(anchor.slice(0,7)+'-01T12:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);return d.toISOString().slice(0,10)}
   const count=view==='week'?7:Math.ceil((Math.round((Date.parse(monthEnd())-Date.parse(first))/86400000))/7)*7
   const days=Array.from({length:count},(_,i)=>addDays(first,i))
+  const from=view==='week'?addDays(first,-7):first,to=view==='week'?addDays(first,14):addDays(first,count)
+  const query=useCloudQuery(loadRange?`${queryVersion}:${state.profile.timezone}:${from}:${to}`:null,()=>loadRange!(from,to,state.profile.timezone))
+  const activities=new Map(state.activities.map(a=>[a.id,a]))
+  for(const a of query.data??[])if(!activities.has(a.id))activities.set(a.id,a)
   const activitiesByDate=new Map<string,Activity[]>()
-  for(const a of calendarActivities(state)){
+  for(const a of calendarActivities({...state,activities:[...activities.values()]})){
     const date=activityDate(a,state.profile.timezone)
     activitiesByDate.set(date,[...activitiesByDate.get(date)??[],a])
   }
@@ -32,6 +37,8 @@ export function Calendar({state,onSession,onActivity,compact=false}:{state:Works
       <div className="calendar-controls"><div className="segmented"><button className={view==='week'?'active':''} onClick={()=>setView('week')}>Week</button><button className={view==='month'?'active':''} onClick={()=>setView('month')}>Month</button></div>
       <button className="small-btn" onClick={()=>setAnchor(today)}>Today</button><button className="icon-btn" aria-label="Previous period" onClick={()=>shift(-1)}><ChevronLeft size={18}/></button><button className="icon-btn" aria-label="Next period" onClick={()=>shift(1)}><ChevronRight size={18}/></button></div>
     </div>
+    {query.error&&<p role="alert" className="error-text">Calendar activities could not be loaded. {query.error}</p>}
+    {loadRange&&!query.data&&!query.error&&<small role="status">Loading calendar activities…</small>}
     <div className="calendar-scroll"><div className="calendar-grid">{days.slice(0,7).map(d=><div className="day-label" key={'label'+d}>{DAYS[dayOfWeek(d)].slice(0,3)}</div>)}
       {days.map(d=><div key={d} className={'calendar-day '+(d===today?'today ':'')+(view==='month'&&!d.startsWith(anchor.slice(0,7))?'outside':'')}>
         <div className="date-num">{Number(d.slice(-2))}</div>
@@ -43,12 +50,15 @@ export function Calendar({state,onSession,onActivity,compact=false}:{state:Works
     <div className="calendar-legend"><span><i className="legend cycling"/> Cycling</span><span><i className="legend strength"/> Strength</span><span><i className="legend recovery"/> Recovery</span></div>
   </section>
 }
-export function SessionDetails({session,state,onClose,onMove,onStatus,onNote,onAnalyze,onLink,onImport,onUndo,draft}:{session:Session;state:Workspace;onClose:()=>void;
-  onMove:(date:string)=>Promise<void>;onStatus:(status:Session['status'])=>Promise<void>;onNote:(text:string,expected:string)=>Promise<void>;onAnalyze:()=>Promise<void>;onLink:(id:string)=>Promise<void>;onUndo:()=>Promise<void>;
+export function SessionDetails({session,state,activityOptions,optionPage=1,optionTotal=0,onOptionPage,onClose,onMove,onStatus,onNote,onAnalyze,onLink,onImport,onUndo,draft}:{session:Session;state:Workspace;onClose:()=>void;
+  activityOptions?:Activity[];optionPage?:number;optionTotal?:number;onOptionPage?:(page:number)=>void;
+  onMove:(date:string)=>Promise<void>;onStatus:(status:Session['status'])=>Promise<void>;onNote:(text:string,expected:string)=>Promise<void>;onAnalyze:()=>Promise<void>;onLink:(id:string,activity?:Activity)=>Promise<void>;onUndo:()=>Promise<void>;
   onImport:()=>void;
   draft?:{load:()=>Promise<string|null>;save:(text:string)=>Promise<unknown>;clear:()=>Promise<unknown>}}){
   const [date,setDate]=useState(session.date),[note,setNote]=useState(state.notes.find(n=>n.sessionId===session.id)?.text??''),[link,setLink]=useState(session.activityId??''),[error,setError]=useState('')
   const [noteStatus,setNoteStatus]=useState('Saved to account')
+  const [chosen,setChosen]=useState<Activity|undefined>()
+  const options=[...new Map([...state.activities,...activityOptions??[],...chosen?[chosen]:[]].map(a=>[a.id,a])).values()]
   const base=useRef(note),current=useRef(note),timer=useRef<ReturnType<typeof setTimeout>|null>(null),saving=useRef<Promise<void>|null>(null)
   useEffect(()=>{
     let active=true
@@ -79,8 +89,9 @@ export function SessionDetails({session,state,onClose,onMove,onStatus,onNote,onA
     {session.status==='planned'&&<form className="inline-form" onSubmit={e=>{e.preventDefault();run(()=>onMove(date))}}><label>Move to date<input type="date" min={localDate(state.profile.timezone)} value={date} onChange={e=>setDate(e.target.value)} required/></label><button className="secondary">Preview move</button></form>}
     <label>Session status<select value={session.status} onChange={e=>run(()=>onStatus(e.target.value as Session['status']))}>{['planned','completed','skipped','canceled'].map(s=><option key={s}>{s}</option>)}</select></label>
     {session.status==='planned'&&!session.activityId&&<button className="secondary fit" onClick={onImport}>Import completed activity</button>}
-    <label>Link an imported activity<select value={link} onChange={e=>setLink(e.target.value)}><option value="">None</option>{state.activities.filter(a=>a.id===session.activityId||!state.sessions.some(s=>s.activityId===a.id)).map(a=><option value={a.id} key={a.id}>{activityName(a)} · {activityDate(a,state.profile.timezone)}</option>)}</select></label>
-    {link!==(session.activityId??'')&&<button className="secondary fit" onClick={()=>run(()=>onLink(link))}>{link?'Confirm link':'Confirm unlink'}</button>}
+    <label>Link an imported activity<select value={link} onChange={e=>{setLink(e.target.value);setChosen(options.find(a=>a.id===e.target.value))}}><option value="">None</option>{options.filter(a=>a.id===session.activityId||!state.sessions.some(s=>s.activityId===a.id)).map(a=><option value={a.id} key={a.id}>{activityName(a)} · {activityDate(a,state.profile.timezone)}</option>)}</select></label>
+    {optionTotal>20&&onOptionPage&&<div className="button-row"><button className="small-btn" disabled={optionPage===1} onClick={()=>onOptionPage(optionPage-1)}>Previous activities</button><small>Page {optionPage}</small><button className="small-btn" disabled={optionPage*20>=optionTotal} onClick={()=>onOptionPage(optionPage+1)}>Next activities</button></div>}
+    {link!==(session.activityId??'')&&<button className="secondary fit" onClick={()=>run(()=>onLink(link,chosen))}>{link?'Confirm link':'Confirm unlink'}</button>}
     <label>Training note<textarea rows={4} value={note} maxLength={5000} onChange={e=>{
       const text=e.target.value;current.current=text;setNote(text);setNoteStatus('Saving draft…')
       void run(async()=>{await draft?.save(text);if(current.current===text)setNoteStatus('Draft on this device')})

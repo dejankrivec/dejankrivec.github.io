@@ -34,6 +34,7 @@ beforeAll(async()=>{
   const sql=(await readFile('supabase/migrations/202612210001_cloud.sql','utf8')).replace('create extension if not exists supabase_vault with schema vault;','')
   await db.exec(sql)
   await db.exec(await readFile('supabase/migrations/202612210002_openai.sql','utf8'))
+  await db.exec(await readFile('supabase/migrations/202612210003_selective_reads.sql','utf8'))
 },30000)
 afterAll(async()=>{await db.close()})
 describe('cloud SQL access and transactions',()=>{
@@ -106,6 +107,38 @@ describe('cloud SQL access and transactions',()=>{
     await db.query('select public.training_commit($1,3,array[]::text[],true)',[op()])
     expect((await db.query<{ai_credential_status:any}>('select public.ai_credential_status()')).rows[0].ai_credential_status.configured).toBe(false)
     expect((await db.query<{ai_result:any}>('select public.ai_result($1)',[request])).rows[0].ai_result).toBeNull()
+  })
+
+  it('pages and filters summaries without exposing other accounts or downloading streams',async()=>{
+    await asUser(userB)
+    const operation=op(),activity=(id:string,start:string)=>({id,start,source:'Strava',fingerprint:id,samples:[],sampleCount:1})
+    const rows=[{key:'meta',value:{id:userB,schema:2,profile:{id:userB},order:{activities:['a','b']}}},
+      {key:'activities/a',value:activity('a','2030-03-10T04:30:00.000Z')},
+      {key:'activities/a/samples/000000',value:[{time:'2030-03-10T04:30:00Z'}]},
+      {key:'activities/b',value:activity('b','2030-03-10T07:30:00.000Z')},
+      {key:'sessions/s',value:{activityId:'a'}},
+      {key:'imports/j',value:{id:'j',created:'2030-03-10T08:00:00Z',state:'interrupted'}}]
+    await db.query('select public.training_stage($1,$2)',[operation,JSON.stringify(rows)])
+    await db.query('select public.training_commit($1,0,array[]::text[],false)',[operation])
+    const core=(await db.query<{key:string;value:any}>('select * from public.training_read_core()')).rows
+    expect(core.map(r=>r.key).sort()).toEqual(['activities/a','imports/j','meta','sessions/s'])
+    expect(core.find(r=>r.key==='meta')?.value.order.activities).toBeUndefined()
+    const page=(await db.query<{p:any}>("select public.training_activity_page(0,20,'2030-03-10','2030-03-11','America/New_York') p")).rows[0].p
+    expect(page.total).toBe(1);expect(page.items[0].id).toBe('b')
+    const all=(await db.query<{p:any}>('select public.training_activity_page(1,1) p')).rows[0].p
+    expect(all.total).toBe(2);expect(all.items[0].id).toBe('a')
+    expect((await db.query<{p:any}>('select public.training_import_page(0,10) p')).rows[0].p.total).toBe(1)
+    const update=op()
+    await db.query('select public.training_stage($1,$2)',[update,JSON.stringify([{key:'sessions/s',value:{activityId:'b'}}])])
+    await db.query('select public.training_commit($1,1,array[]::text[],false)',[update])
+    const delta=(await db.query<{p:any}>("select public.training_core_delta(1,array['meta','sessions/s','activities/a','imports/j']) p")).rows[0].p
+    expect(delta.deletes).toEqual(['activities/a'])
+    expect(delta.puts.map((r:any)=>r.key).sort()).toEqual(['activities/b','sessions/s'])
+    expect((await db.query<{p:any}>('select public.training_core_delta(-1001,array[]::text[]) p')).rows[0].p).toBeNull()
+    await asUser(userA)
+    expect((await db.query<{p:any}>('select public.training_activity_page() p')).rows[0].p.total).toBe(0)
+    await asUser(null,'anon')
+    await expect(db.query('select * from public.training_read_core()')).rejects.toThrow('permission denied')
   })
 
 })

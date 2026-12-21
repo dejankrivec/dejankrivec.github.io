@@ -15,6 +15,7 @@ export interface Sample { time: string; watts?: number; heartRate?: number; cade
 export interface Activity {
   id: string; fingerprint: string; source: string; sourceId?: string; sport: string;
   name?: string; tss?: number;
+  sampleCount?: number;
   start: string; sourceTimezone?: string; elapsed?: number; moving?: number; distance?: number;
   elevation?: number; averagePower?: number; averageHeartRate?: number; averageCadence?: number;
   samples: Sample[]; permissions: 'local-only' | 'cloud-no-ai'; filename: string

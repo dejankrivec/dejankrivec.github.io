@@ -13,6 +13,8 @@ Supabase Auth verifies email and password. SupabaseRepository implements the dom
 
 IndexedDB schema version 3 adds cloud-cache and draft stores while preserving old workspaces and import blobs. The cache uses server versions. The legacy workspace remains available for reviewed migration. Per-device note drafts survive offline failures. Supabase refreshes are serialized with application updates so a background read cannot race a local write.
 
+The cloud repository loads core records and linked activity summaries. Activity and import histories use server-side pagination. Calendar requests cover three weeks in week view or the visible month grid. Sensor streams load only on request, and full workspace reads are reserved for backup export and replacement. The revision journal tracks core record changes for 1,000 revisions, with a core reload when a client falls behind that window. Pending duplicates retain their samples for review. Apply the selective-read migration before deploying the matching frontend.
+
 AI keys are stored in Supabase Vault through a server-authenticated Edge Function. Only service-role functions can read or mutate credentials. Public credential metadata is scoped to the signed-in user. Generated results are retained per operation for recovery. See the [sync and key-storage plan](cloud-sync-plan.md) for the transaction protocol, limits and release steps.
 
 ## Dates and imports

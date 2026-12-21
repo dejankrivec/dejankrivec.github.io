@@ -59,7 +59,7 @@ supabase db push --remote
 supabase functions deploy ai
 ```
 
-The migrations are in `supabase/migrations/`. It enables Vault, creates cloud tables, Row Level Security policies, transactional write functions, import leases and server-only credential functions. Run migrations on a test project first if your project already contains production data. The function reads Supabase's server-side credentials supplied by the platform. No shared OpenAI secret needs to be added to project settings because users enter their own keys.
+The migrations are in `supabase/migrations/`. They configure Vault, cloud tables, Row Level Security, transactional writes, import leases, selective reads and server-only credential functions. Apply `202612210003_selective_reads.sql` before publishing the selective-loading frontend. Run migrations on a test project first if your project already contains production data. The function reads Supabase's server-side credentials supplied by the platform. No shared OpenAI secret needs to be added to project settings because users enter their own keys.
 
 The `ai` function configuration disables the legacy gateway JWT check and verifies every bearer token itself using `auth.getUser`. This supports asymmetric signing keys. Do not remove the authentication check in the handler. Anonymous users cannot use the endpoint or read training records.
 
@@ -85,7 +85,9 @@ Limits are 80 MB per batch, 200 files or archive entries, 100 MB expanded per ZI
 
 Records belong to the authenticated user UUID in Supabase. Data refreshes on sign-in, focus, reconnection, manual Refresh and every 30 seconds while the app is visible. Concurrent saves use a server revision. If another device changes the workspace first, refresh and review before retrying. Notes keep local drafts on failed saves. General offline editing is not supported.
 
-The first version stores changed JSON records transactionally in Postgres, including samples in bounded chunks. A workspace is limited to 64 MB and 100,000 records. It loads a complete workspace into memory and caches it on each device. Lazy historical loading and automatic merging are future improvements.
+Changed JSON records are stored transactionally in Postgres, including samples in bounded chunks. Activity history fetches 20 summaries per page and import history fetches 10 jobs per page. The calendar loads the previous, current and next weeks, or the visible month grid. Sensor samples load on request from activity details. The dashboard loads its current-week summaries and recent imports. Explicit backup export and restore read the full workspace. A workspace remains limited to 64 MB and 100,000 records.
+
+Core workspace changes use a revision journal retained for 1,000 revisions. Older clients refresh the core projection when the journal cannot cover their revision. Visible pages and calendar ranges refresh after a revision changes. Automatic conflict merging remains unsupported.
 
 The upgrade detects records from the earlier authenticated browser-only version. Export a backup and review the upload before confirming replacement of shared data. Original local records remain until you explicitly delete them. Earlier email-based local-profile backups require a separate conversion and are not automatically reassigned.
 
