@@ -22,6 +22,11 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Test
         run: pnpm test
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.9
+      - name: Check AI Edge Function
+        run: DENO_NO_PACKAGE_JSON=1 deno check --no-config --node-modules-dir=none --frozen --lock=supabase/functions/deno.lock supabase/functions/ai/index.ts
       - uses: actions/configure-pages@v6
       - name: Build
         env:

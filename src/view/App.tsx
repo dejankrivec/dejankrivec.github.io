@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Activity as ActivityIcon, ArrowDownToLine, ArrowRight, BarChart3, Bike, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, Database, FileUp, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, Plus, Settings2, ShieldCheck, Sparkles, Target, Timer, Upload, UserRound, Users, X } from 'lucide-react'
-import { PROFILE_IDS, addDays, localDate, profileErrors, uid, weekOf, type ProfileId, type Proposal, type Session, type Workspace } from '../domain/model'
+import { addDays, localDate, profileErrors, uid, weekOf, type ProfileId, type Proposal, type Session, type Workspace } from '../domain/model'
 import { acceptPlan, ftpAssessment, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../domain/planning'
 import { IndexedRepository, withBrowserLock } from '../infrastructure/storage'
-import { OpenRouterProvider } from '../infrastructure/openrouter'
+import { CloudAiProvider } from '../infrastructure/cloud-ai'
+import { SupabaseRepository, type SyncStatus } from '../infrastructure/cloud'
 import { exportBackup, validateBackup } from '../infrastructure/backup'
 import { WorkspaceService } from '../application/workspace'
 import { addImported, newImport, processFile, recoverJobs } from '../application/imports'
@@ -16,7 +17,7 @@ import { Calendar, SessionDetails } from './Calendar'
 type Page='Dashboard'|'Calendar'|'Activities'|'Profile'|'Settings'
 type Modal='ai'|'import'|'plan'|'proposal'|'session'|'move'|'ftp'|'restore'|'delete'|'analyze'|null
 const nav=[{name:'Dashboard',icon:LayoutDashboard},{name:'Calendar',icon:CalendarDays},{name:'Activities',icon:ActivityIcon},{name:'Profile',icon:UserRound},{name:'Settings',icon:Settings2}] as const
-const repo=new IndexedRepository(), ai=new OpenRouterProvider()
+const repo=new IndexedRepository()
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e)
 function download(name:string,text:string){
   const url=URL.createObjectURL(new Blob([text],{type:'application/json'}))
@@ -45,14 +46,14 @@ function Shell({children,page,onNavigate,onSignout,id,ready=false}:{children:Rea
       <div className="nav-label">WORKSPACE</div>
       <nav aria-label="Main navigation">{nav.map(({name,icon:Icon})=><button key={name} disabled={!ready} className={page===name?'nav-item active':'nav-item'} onClick={()=>navigate(name)}><Icon size={20}/><span>{name}</span>{page===name&&<span className="nav-indicator"/>}</button>)}</nav>
       <div className="sidebar-bottom">
-        <div className="local-card"><ShieldCheck size={19}/><div><strong>Local workspace</strong><small>Stored on this device</small></div></div>
+        <div className="local-card"><ShieldCheck size={19}/><div><strong>Cloud workspace</strong><small>Synced with your account</small></div></div>
         {id&&<button className="switch" onClick={onSignout}><Users size={17}/> Sign out</button>}
       </div>
     </aside>
     {menu&&<button aria-label="Close navigation" className="scrim" onClick={()=>setMenu(false)}/>}
     <div className="main-wrap">
       <header className="topbar"><div className="breadcrumb"><button className="icon-btn menu-btn" aria-label="Open navigation" onClick={()=>setMenu(true)}><Menu size={21}/></button><span>Workspace</span><span className="crumb-slash">/</span><strong>{page}</strong></div>
-        <div className="top-right"><span className="local-indicator"><span/> Local mode</span>{id?<button className="account-btn" onClick={onSignout} title="Sign out"><span className="avatar">{id[0].toUpperCase()}</span><span className="account-name">{id.split('@')[0]}</span><ChevronDown size={16}/></button>:<span className="account-btn static"><span className="avatar"><UserRound size={17}/></span> Guest</span>}</div>
+        <div className="top-right"><span className="local-indicator"><span/> Cloud sync</span>{id?<button className="account-btn" onClick={onSignout} title="Sign out"><span className="avatar">{id[0].toUpperCase()}</span><span className="account-name">{id.split('@')[0]}</span><ChevronDown size={16}/></button>:<span className="account-btn static"><span className="avatar"><UserRound size={17}/></span> Guest</span>}</div>
       </header>
       <main className="main-content">{children}</main>
     </div>
@@ -80,34 +81,37 @@ function Entry(){
         <button className="primary fit" disabled={busy||!supabase}>{busy?'Signing in…':'Sign in'}</button>
       </form>
     </div>
-    <div className="privacy-note"><ShieldCheck size={22}/><div><strong>Training data stays on this device</strong><p>Your account signs you in. Activities and plans are stored in this browser, so export backups regularly.</p></div></div>
+    <div className="privacy-note"><ShieldCheck size={22}/><div><strong>Your training across devices</strong><p>Sign in to sync your training through Supabase. Each account has its own records.</p></div></div>
   </Shell>
 }
 function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:string;apiKey:string;setKey:(s:string)=>void;onSignout:()=>void}){
   const [state,setState]=useState<Workspace|null>(null),[page,setPage]=useState<Page>('Dashboard'),[modal,setModal]=useState<Modal>(null)
   const [error,setError]=useState(''),[toast,setToast]=useState(''),[busy,setBusy]=useState(false)
   const [importSource,setImportSource]=useState('Device'),[sessionId,setSessionId]=useState(''),[proposalId,setProposalId]=useState(''),[moveDate,setMoveDate]=useState(''),[moveVersion,setMoveVersion]=useState(0),[movePreview,setMovePreview]=useState<ReturnType<typeof reschedule>|null>(null)
-  const [backup,setBackup]=useState<Workspace|null>(null),[analysisNote,setAnalysisNote]=useState(''),[challenge,setChallenge]=useState('')
+  const [sync,setSync]=useState<SyncStatus>({state:'loading',message:'Loading cloud records…'}),[legacy,setLegacy]=useState<Workspace|null>(null)
+  const [backup,setBackup]=useState<Workspace|null>(null),[backupVersion,setBackupVersion]=useState(0),[analysisNote,setAnalysisNote]=useState(''),[challenge,setChallenge]=useState('')
   const assessment=useMemo(()=>state?ftpAssessment(state):null,[state?.activities])
   const serviceRef=useRef<WorkspaceService|null>(null),alive=useRef(true),running=useRef(false)
-  if(!serviceRef.current)serviceRef.current=new WorkspaceService(repo,ai,id,s=>{if(alive.current)setState(s)},withBrowserLock)
+  const ai=useMemo(()=>new CloudAiProvider(supabase!),[])
+  const cloud=useMemo(()=>new SupabaseRepository(supabase!,id,repo,status=>{if(alive.current)setSync(status)}),[id])
+  if(!serviceRef.current)serviceRef.current=new WorkspaceService(cloud,ai,id,s=>{if(alive.current)setState(s)},withBrowserLock)
   const service=serviceRef.current
   useEffect(()=>{
     alive.current=true
-    service.open().then(async s=>{
-      const locks=typeof navigator!=='undefined'&&navigator.locks?await navigator.locks.query():null
-      const importing=locks?.held?.some(l=>l.name==='veloflow-import-'+id)
-      const requesting=locks?.held?.some(l=>l.name==='veloflow-ai-'+id)
-      const interruptedImport=!importing&&s.imports.some(j=>j.state==='processing'||j.state==='queued')
-      const interruptedRequest=!requesting&&s.requests.some(r=>r.state==='processing')
-      if(interruptedImport||interruptedRequest)await service.update(current=>({
-        ...current,
-        imports:interruptedImport?current.imports.map(j=>j.state==='processing'||j.state==='queued'?{...j,state:'interrupted'}:j):current.imports,
-        requests:interruptedRequest?current.requests.map(r=>r.state==='processing'?{...r,state:'unknown'}:r):current.requests
-      }))
+    service.open().then(()=>{
+      const previous=cloud.legacy
+      if(previous&&localStorage.getItem('veloflow-migrated-'+id)!==String(previous.version))setLegacy(previous)
     }).catch(e=>setError(errorText(e)))
-    return()=>{alive.current=false}
-  },[service,id])
+    const refresh=()=>{
+      if(document.hidden||running.current)return
+      void service.reload().catch(e=>{if(alive.current)setError(errorText(e))})
+      void ai.status().then(s=>{if(alive.current)setKey(s.configured?'stored':'')}).catch(()=>{})
+    }
+    void ai.status().then(s=>{if(alive.current)setKey(s.configured?'stored':'')}).catch(e=>setError(errorText(e)))
+    const timer=setInterval(refresh,30000)
+    window.addEventListener('focus',refresh);window.addEventListener('online',refresh)
+    return()=>{alive.current=false;cloud.dispose();clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('online',refresh)}
+  },[service,id,cloud,ai])
   useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(''),4500);return()=>clearTimeout(t)},[toast])
   const run=async(f:()=>Promise<unknown>,message='')=>{setError('');try{await f();if(message)setToast(message)}catch(e){setError(errorText(e))}}
   const navigate=(p:Page)=>{setPage(p);setModal(null);setError('');window.scrollTo(0,0)}
@@ -125,6 +129,11 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     const job=resumeId?state.imports.find(j=>j.id===resumeId):newImport(files,importSource)
     if(!job)throw new Error('Import not found.')
     const execute=async()=>{
+      const token=uid()
+      const lease=await supabase!.rpc('training_import_lease',{p_token:token,p_release:false})
+      if(lease.error||!lease.data)throw new Error('An import is running on another device. Wait a minute after it stops before resuming.')
+      let leaseLost=false
+      const heartbeat=setInterval(()=>{void supabase!.rpc('training_import_lease',{p_token:token,p_release:false}).then(r=>{if(r.error||!r.data)leaseLost=true})},15000)
       running.current=true
       try{
         if(!resumeId){
@@ -139,7 +148,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
         if(stored.length!==job.total)throw new Error('Original files are missing. Select the original batch to resume.')
         await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,state:'processing'}:j)}))
         for(const item of stored.sort((a,b)=>a.index-b.index)){
-          if(!alive.current)throw new Error('Import interrupted.')
+          if(!alive.current||leaseLost)throw new Error('Import interrupted. Resume when your connection is restored.')
           if(job.doneIndexes?.includes(item.index))continue
           await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,files:j.files.filter(f=>f.batchIndex!==item.index)}:j)}))
           try{
@@ -161,12 +170,12 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       }catch(e){
         await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,state:'interrupted'}:j)})).catch(()=>{})
         throw e
-      }finally{running.current=false}
+      }finally{running.current=false;clearInterval(heartbeat);await supabase!.rpc('training_import_lease',{p_token:token,p_release:true})}
     }
     if(navigator.locks)await navigator.locks.request('veloflow-import-'+id,{ifAvailable:true},async lock=>{if(!lock)throw new Error('An import is running in another tab.');await execute()})
     else await execute()
   }
-  if(!state)return <Shell page="Dashboard"><Notice kind={error?'error':'info'}>{error||'Loading your local workspace…'}</Notice>{error&&<button onClick={onSignout}>Return to sign in</button>}</Shell>
+  if(!state)return <Shell page="Dashboard"><Notice kind={error?'error':'info'}>{error||'Loading your cloud workspace…'}</Notice>{error&&<button onClick={onSignout}>Return to sign in</button>}</Shell>
   const today=localDate(state.profile.timezone),week=weekOf(today,state.profile.weekStart),end=addDays(week,7)
   const weekly=state.sessions.filter(s=>s.date>=week&&s.date<end)
   const planned=weekly.filter(s=>s.status==='planned'&&s.date>=today).reduce((n,s)=>n+s.minutes,0)
@@ -178,8 +187,8 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const lastImport=[...state.imports].sort((a,b)=>b.created.localeCompare(a.created))[0]
   const upcoming=state.sessions.filter(s=>s.status==='planned'&&s.date>=today).sort((a,b)=>a.date.localeCompare(b.date))
   const displayName=email.split('@')[0]||'rider'
-  const saveProfile=async(p:Workspace['profile'])=>{
-    await service.update(s=>({...s,profile:p,calendarVersion:s.calendarVersion+1,ftpHistory:s.profile.ftp==null&&p.ftp!=null?[...s.ftpHistory,{watts:p.ftp,date:localDate(p.timezone)}]:s.ftpHistory}))
+  const saveProfile=async(p:Workspace['profile'],expected:Workspace['profile'])=>{
+    await service.update(s=>{if(JSON.stringify(s.profile)!==JSON.stringify(expected))throw new Error('Your profile changed on another device. Reopen Profile to review the saved settings.');return {...s,profile:p,calendarVersion:s.calendarVersion+1,ftpHistory:s.profile.ftp==null&&p.ftp!=null?[...s.ftpHistory,{watts:p.ftp,date:localDate(p.timezone)}]:s.ftpHistory}})
     setToast('Profile saved.');setPage('Dashboard')
   }
   const statusChange=async(status:Session['status'])=>{
@@ -192,9 +201,14 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     })
   }
   const undo=async()=>{await service.update(s=>{const c=[...s.changes].reverse().find(x=>!x.undone);if(!c)throw new Error('No changes to undo.');return undoChange(s,c.id)});setToast('Calendar change undone.')}
-  const analyze=()=>{const n=state.notes.find(n=>n.sessionId===sessionId);if(!n)throw new Error('Save the note first.');setAnalysisNote(n.id);open('analyze')}
+  const analyze=()=>{const n=service.current().notes.find(n=>n.sessionId===sessionId);if(!n)throw new Error('Save the note first.');setAnalysisNote(n.id);open('analyze')}
   return <Shell page={page} onNavigate={navigate} onSignout={onSignout} id={email} ready>
     {error&&!modal&&<Notice kind="error">{error} <button className="text-btn" onClick={()=>run(()=>service.reload())}>Reload workspace</button></Notice>}
+    <div className="sync-bar" role="status">{sync.message}{sync.lastSync&&<small> · Last checked {new Date(sync.lastSync).toLocaleTimeString()}</small>} <button className="text-btn" onClick={()=>run(()=>service.reload())}>Refresh</button></div>
+    {legacy&&<section className="panel below"><h2>Training data found on this device</h2><p>{legacy.activities.length} activities and {legacy.sessions.length} sessions can be uploaded. This replaces your current cloud training data after confirmation. Your AI key is unaffected.</p>
+      <div className="button-row"><button className="secondary" onClick={()=>download('veloflow-local-backup.json',exportBackup(legacy))}>Export local backup</button>
+      <button className="primary" onClick={()=>{setBackup(legacy);setBackupVersion(state.version);open('restore')}}>Review upload to account</button>
+      <button className="text-btn" onClick={()=>{localStorage.setItem('veloflow-migrated-'+id,String(legacy.version));setLegacy(null)}}>Keep cloud data</button></div></section>}
     {toast&&<div className="toast" role="status"><CheckCircle2 size={17}/>{toast}</div>}
     {page==='Dashboard'&&<>
       <section className="hero dashboard-hero"><HeroArt/><div className="hero-content"><div className="eyebrow"><Bike size={15}/> TRAINING DASHBOARD</div>
@@ -206,13 +220,20 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
         <Stat icon={<Gauge/>} label="Current FTP" value={state.profile.ftp?state.profile.ftp+' W':'Not set'} detail={assessment?'Estimate available':'No pending estimate'} action={()=>open('ftp')}/>
         <Stat icon={<Timer/>} label="Weekly training" value={duration(completed)} detail={duration(planned)+' planned remaining'}/>
         <Stat icon={<Target/>} label="Training goal" value={state.profile.goal||'Not set'} detail={complete?'Profile complete':'Profile needs setup'} action={()=>navigate('Profile')}/>
-        <Stat icon={<KeyRound/>} label="AI credential" value={apiKey?'Connected':'Not configured'} detail={apiKey?'Validated this session':'Required for plan generation'} action={()=>open('ai')}/>
+        <Stat icon={<KeyRound/>} label="AI credential" value={apiKey?'Connected':'Not configured'} detail={apiKey?'Saved for your account':'Required for plan generation'} action={()=>open('ai')}/>
       </div>
       <div className="section-row"><div><div className="overline">YOUR SCHEDULE</div><h2>Training overview</h2></div><button className="secondary" onClick={()=>requireProfile('import')}><FileUp size={17}/> Import files</button></div>
       <Calendar state={state} onSession={selectSession} compact/>
       {state.proposals.some(p=>p.state==='pending')&&<section className="panel below"><h2>Pending reviews</h2>{state.proposals.filter(p=>p.state==='pending').map(p=><button className="list-row" key={p.id} onClick={()=>showProposal(p)}><ClipboardList size={18}/><span><strong>{p.kind==='plan'?'Training plan':'Training adaptation'}</strong><small>{new Date(p.created).toLocaleString()}</small></span><ArrowRight size={16}/></button>)}</section>}
       {state.imports.some(j=>j.state==='processing'||j.state==='queued'||j.state==='interrupted')&&<Notice>Import {state.imports.at(-1)?.state}. <button className="text-btn" onClick={()=>navigate('Activities')}>View import progress</button></Notice>}
-      {state.requests.some(r=>r.state==='unknown')&&<Notice>An earlier AI request has an unknown outcome. Repeating it may incur another charge.</Notice>}
+      {state.requests.filter(r=>r.context&&!state.proposals.some(p=>p.requestId===r.id)).map(r=><Notice key={r.id}>
+        <strong>{r.kind} · {r.state}</strong><p>A request may still be running or may have a saved result. Check before repeating a potentially billable request.</p>
+        <button className="text-btn" onClick={()=>run(async()=>{
+          const result=await ai.result(r.id)
+          if(result?.state!=='completed')throw new Error('No completed result is available yet. Wait and check again, or explicitly generate a new request.')
+          await service.recoverResult(r.id,result.result)
+        },'Saved AI result recovered. Review it in Pending reviews.')}>Check saved result</button>
+      </Notice>)}
       <div className="lower-grid">
         <section className="panel"><div className="panel-title"><h2><CalendarDays size={19}/> Upcoming sessions</h2></div>
           {upcoming.length?upcoming.slice(0,4).map(s=><button className="list-row" key={s.id} onClick={()=>selectSession(s)}><span className={'kind-box '+s.kind}><KindIcon kind={s.kind}/></span><span><strong>{s.title}</strong><small>{formatDate(s.date)} · {duration(s.minutes)}</small></span><ArrowRight size={16}/></button>):<Empty icon={<CalendarDays size={22}/>} title="No upcoming sessions">Create a training plan when your profile and AI credential are ready.</Empty>}
@@ -234,26 +255,26 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       </section>
       {state.pendingDuplicates.length>0&&<section className="panel below"><h2>Possible duplicates</h2>{state.pendingDuplicates.map(a=><div className="list-row static-row" key={a.id}><span><strong>{a.filename}</strong><small>{a.start}</small></span><button className="secondary" onClick={()=>run(()=>service.update(s=>({...s,activities:[...s.activities,a],pendingDuplicates:s.pendingDuplicates.filter(x=>x.id!==a.id)})),'Activity kept.')}>Keep separately</button><button className="text-btn" onClick={()=>run(()=>service.update(s=>({...s,pendingDuplicates:s.pendingDuplicates.filter(x=>x.id!==a.id)})),'Duplicate discarded.')}>Discard</button></div>)}</section>}
       <section className="panel below"><h2>Import history</h2>{state.imports.length?state.imports.slice().reverse().map(j=><div className="job" key={j.id}><strong>{new Date(j.created).toLocaleString()} · {j.state}</strong><p>{j.files.length} results · {j.total} uploaded files</p>{j.files.map((f,i)=><div className="file-result" key={i}><span>{f.name}</span><Pill tone={f.status==='imported'?'success':'neutral'}>{f.status}</Pill><small>{f.message}</small></div>)}
-        {j.state==='interrupted'&&<button className="secondary" onClick={()=>run(()=>startImport([],j.id))}>Resume import</button>}
-        {j.state==='interrupted'&&<><label className="file-label">Reselect original batch<input type="file" multiple accept=".fit,.tcx,.gpx,.zip" onChange={e=>{const files=Array.from(e.target.files??[]);run(()=>startImport(files,j.id))}}/></label><button className="text-btn" onClick={()=>run(async()=>{await repo.clearFiles(id,j.id);await service.update(s=>({...s,imports:s.imports.map(x=>x.id===j.id?{...x,state:'failed'}:x)}))},'Import discarded.')}>Discard recovery files</button></>}
+        {['interrupted','processing','queued'].includes(j.state)&&<button className="secondary" onClick={()=>run(()=>startImport([],j.id))}>Resume import</button>}
+        {['interrupted','processing','queued'].includes(j.state)&&<><label className="file-label">Reselect original batch<input type="file" multiple accept=".fit,.tcx,.gpx,.zip" onChange={e=>{const files=Array.from(e.target.files??[]);run(()=>startImport(files,j.id))}}/></label><button className="text-btn" onClick={()=>run(async()=>{await repo.clearFiles(id,j.id);await service.update(s=>({...s,imports:s.imports.map(x=>x.id===j.id?{...x,state:'failed'}:x)}))},'Import discarded.')}>Discard recovery files</button></>}
       </div>):<p className="muted">Import results will appear here.</p>}</section>
     </>}
     {page==='Profile'&&<><PageHeading title="Training profile" description="Manage your personal details and planning preferences."/><ProfileForm key={state.profile.id} profile={state.profile} onSave={saveProfile}/></>}
-    {page==='Settings'&&<><PageHeading title="Settings" description="Manage credentials and local data."/>
-      <section className="panel"><div className="panel-title"><h2><KeyRound size={19}/> AI provider</h2><Pill tone={apiKey?'success':'neutral'}>{apiKey?'Connected':'Not configured'}</Pill></div><p>OpenRouter · {state.profile.model}. Your key stays in memory until you sign out or close the app.</p><button className="secondary" onClick={()=>open('ai')}>Manage credential</button></section>
-      <section className="panel below"><h2><Database size={19}/> Local data</h2><p>Records belong to this browser and device. Clearing browser data can remove them. Export a backup regularly.</p>
+    {page==='Settings'&&<><PageHeading title="Settings" description="Manage credentials and shared training data."/>
+      <section className="panel"><div className="panel-title"><h2><KeyRound size={19}/> AI provider</h2><Pill tone={apiKey?'success':'neutral'}>{apiKey?'Connected':'Not configured'}</Pill></div><p>OpenRouter · {state.profile.model}. Your key is encrypted on Supabase and used by the AI service. It is available on your other devices.</p><button className="secondary" onClick={()=>open('ai')}>Manage credential</button></section>
+      <section className="panel below"><h2><Database size={19}/> Account data</h2><p>Training records sync through Supabase. A cache is kept on this device. Export a backup regularly.</p>
         <div className="button-row"><button className="secondary" onClick={()=>download('veloflow-backup-'+today+'.json',exportBackup(state))}><ArrowDownToLine size={17}/> Export backup</button>
-          <label className="secondary file-label"><Upload size={17}/> Restore backup<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];if(f)run(async()=>{const b=validateBackup(await f.text(),id);setBackup(b);open('restore')});e.target.value=''}}/></label>
-          <button className="danger" disabled={busy} onClick={()=>open('delete')}>Delete profile data</button></div>
+          <label className="secondary file-label"><Upload size={17}/> Restore backup<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];if(f)run(async()=>{const b=validateBackup(await f.text(),id);setBackup(b);setBackupVersion(state.version);open('restore')});e.target.value=''}}/></label>
+          <button className="danger" disabled={busy} onClick={()=>open('delete')}>Delete shared training data</button></div>
       </section>
-      <section className="panel below"><h2><LogOut size={19}/> Local session</h2><p>Signing out clears the selected profile and in-memory AI key. Stored records remain on this device.</p><button className="secondary" onClick={onSignout}>Sign out</button></section>
+      <section className="panel below"><h2><LogOut size={19}/> Account session</h2><p>Signing out clears this session. Your cloud records and encrypted AI key remain saved.</p><button className="secondary" onClick={onSignout}>Sign out</button></section>
     </>}
     {modal==='ai'&&<Dialog title="Configure AI credential" onClose={close}>
       <AiForm model={state.profile.model} connected={!!apiKey} onValidate={async(k,model)=>{
         await ai.validate(k,model)
         await service.update(s=>({...s,profile:{...s.profile,model}}))
-        setKey(k);close();setToast('OpenRouter credential validated.')
-      }} onRemove={()=>{setKey('');close();setToast('Credential removed.')}}/>
+        setKey('stored');close();setToast('AI key encrypted and saved to your account.')
+      }} onRemove={async()=>{await ai.remove();setKey('');close();setToast('Saved credential removed.')}}/>
     </Dialog>}
     {modal==='import'&&<Dialog title="Import activity files" onClose={close}>
       <div className="form-stack">
@@ -265,7 +286,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
           close();setPage('Activities');setBusy(true);run(()=>startImport(files)).finally(()=>setBusy(false))
         }}/></label>
         <Notice>Keep this tab open while importing. Processing may stop when the browser closes. You can resume unfinished imports after reopening.</Notice>
-        <small>Limits include 200 archive entries, 100 MB expanded per ZIP and a 30-second processing limit per file. Imported data stays local.</small>
+        <small>Limits include 200 archive entries, 100 MB expanded per ZIP and a 30-second processing limit per file. Accepted activities and samples sync to your Supabase account. Original recovery files stay on this device.</small>
       </div>
     </Dialog>}
     {modal==='plan'&&<Dialog title="Create training plan" onClose={close}>
@@ -302,7 +323,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     </Dialog>}
     {modal==='session'&&selected&&<Dialog title={selected.title} onClose={close}>
       <SessionDetails key={selected.id} session={selected} state={state} onClose={close} onStatus={statusChange} onLink={linkActivity}
-        onNote={async text=>{await service.note(selected.id,text)}} onAnalyze={async()=>analyze()} onUndo={async()=>{await undo();close()}}
+        onNote={async(text,expected)=>{await service.note(selected.id,text,expected)}} draft={{load:()=>repo.draft(id,selected.id),save:text=>repo.draft(id,selected.id,text),clear:()=>repo.draft(id,selected.id,null)}} onAnalyze={async()=>analyze()} onUndo={async()=>{await undo();close()}}
         onMove={async date=>{const preview=reschedule(state,selected.id,date);setMoveDate(date);setMoveVersion(state.calendarVersion);setMovePreview(preview);open('move')}}/>
     </Dialog>}
     {modal==='move'&&movePreview&&<Dialog title="Review schedule move" onClose={close}>
@@ -326,14 +347,14 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
         {error&&<Notice kind="error">{error} Your note remains saved.</Notice>}
       </div>
     </Dialog>}
-    {modal==='restore'&&backup&&<Dialog title="Restore local backup" onClose={close}>
-      <div className="form-stack"><Notice kind="error">Restoration replaces all records for this local profile.</Notice><p>Backup contains {backup.activities.length} activities, {backup.sessions.length} sessions and {backup.notes.length} notes.</p>
-        <div className="button-row"><button className="danger" onClick={()=>run(async()=>{await service.update(s=>({...recoverJobs(backup),version:s.version,calendarVersion:s.calendarVersion+1}));setKey('');close()},'Backup restored.')}>Confirm restore</button><button className="secondary" onClick={close}>Cancel</button></div>
+    {modal==='restore'&&backup&&<Dialog title="Restore training data" onClose={close}>
+      <div className="form-stack"><Notice kind="error">Restoration uploads these records to Supabase and replaces the shared training data on all your devices. API credentials are unaffected.</Notice><p>Backup contains {backup.activities.length} activities, {backup.sessions.length} sessions and {backup.notes.length} notes.</p>
+        <div className="button-row"><button className="danger" onClick={()=>run(async()=>{await service.update(s=>{if(s.version!==backupVersion)throw new Error('Your data changed. Review the restore preview again.');return {...recoverJobs(backup),version:s.version,calendarVersion:s.calendarVersion+1}});if(legacy){localStorage.setItem('veloflow-migrated-'+id,String(legacy.version));setLegacy(null)}close()},'Backup restored.')}>Confirm restore</button><button className="secondary" onClick={close}>Cancel</button></div>
       </div>
     </Dialog>}
-    {modal==='delete'&&<Dialog title="Delete profile data" onClose={close}>
-      <div className="form-stack"><Notice kind="error">This permanently deletes this profile’s local activities, plans, notes and recovery files. Export a backup first if you need them.</Notice>
-        <div className="button-row"><button className="danger" onClick={()=>run(async()=>{await repo.delete(id);onSignout()})}>Confirm deletion</button><button className="secondary" onClick={close}>Cancel</button></div>
+    {modal==='delete'&&<Dialog title="Delete shared training data" onClose={close}>
+      <div className="form-stack"><Notice kind="error">This permanently deletes shared training data across all your devices and recovery files on this device. Your saved AI key is also removed. Export a backup first if you need it.</Notice>
+        <div className="button-row"><button className="danger" onClick={()=>run(async()=>{await cloud.delete(id);await repo.delete(id);onSignout()})}>Confirm deletion</button><button className="secondary" onClick={close}>Cancel</button></div>
       </div>
     </Dialog>}
   </Shell>
@@ -344,17 +365,17 @@ function PageHeading({title,description,action}:{title:string;description:string
 function Stat({icon,label,value,detail,action}:{icon:ReactNode;label:string;value:string;detail:string;action?:()=>void}){
   return <div className="stat"><div className="stat-top"><span className="stat-icon">{icon}</span><span>{label}</span></div><strong>{value}</strong><div className="stat-detail">{detail}{action&&<button className="stat-action" onClick={action} aria-label={'Review '+label}><ArrowRight size={15}/></button>}</div></div>
 }
-function AiForm({model,connected,onValidate,onRemove}:{model:string;connected:boolean;onValidate:(k:string,m:string)=>Promise<void>;onRemove:()=>void}){
+function AiForm({model,connected,onValidate,onRemove}:{model:string;connected:boolean;onValidate:(k:string,m:string)=>Promise<void>;onRemove:()=>Promise<void>}){
   const [key,setKey]=useState(''),[m,setM]=useState(model),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
   return <form className="form-stack" onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');try{await onValidate(key.trim(),m)}catch(e){setError(errorText(e))}finally{setBusy(false)}}}>
-    <p>Use your own OpenRouter API key. It stays in memory and must be entered again after reopening the app. API billing may be separate from a consumer chat subscription.</p>
+    <p>Use your own OpenRouter API key. It is validated by the AI service and saved encrypted on Supabase for use across your devices. API billing may be separate from a consumer chat subscription.</p>
     <label>Provider<select value="openrouter" disabled><option value="openrouter">OpenRouter</option></select></label>
     <label>Model<select value={m} onChange={e=>setM(e.target.value)}><option value="openai/gpt-4.1-mini">GPT-4.1 mini</option><option value="openai/gpt-4.1">GPT-4.1</option></select></label>
     <label>API key<input type="password" autoComplete="off" value={key} onChange={e=>setKey(e.target.value)} required/></label>
-    <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> Send this key directly to OpenRouter to validate access.</label>
-    <small>Use a restricted key where possible. Browser keys can be inspected on this device. Planning and note analysis ask for separate consent.</small>
+    <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to storing this key encrypted on Supabase and validating it with OpenRouter.</label>
+    <small>Use a key with a spending limit. The saved key is used on the server and is never returned to the browser. You can replace or remove it at any time.</small>
     {error&&<Notice kind="error">{error}</Notice>}
-    <div className="button-row"><button className="primary" disabled={!consent||!key.trim()||busy}><KeyRound size={16}/> {busy?'Validating…':'Validate credential'}</button>{connected&&<button type="button" className="secondary" onClick={onRemove}>Remove credential</button>}</div>
+    <div className="button-row"><button className="primary" disabled={!consent||!key.trim()||busy}><KeyRound size={16}/> {busy?'Validating…':'Validate credential'}</button>{connected&&<button type="button" className="secondary" onClick={async()=>{setBusy(true);try{await onRemove()}catch(e){setError(errorText(e))}finally{setBusy(false)}}}>Remove credential</button>}</div>
   </form>
 }
 function ConsentAction({busy,label,onClick}:{busy:boolean;label:string;onClick:()=>Promise<void>}){

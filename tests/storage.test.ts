@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
-import { IndexedRepository, readPreference, rememberProfile, PREFERENCE_KEY } from '../src/infrastructure/storage'
+import { IndexedRepository } from '../src/infrastructure/storage'
 import { exportBackup, validateBackup } from '../src/infrastructure/backup'
-import { newWorkspace, PROFILE_IDS } from '../src/domain/model'
-import { MemoryStorage, ready, session } from './helpers'
+import { newWorkspace } from '../src/domain/model'
+import { PROFILE_IDS, ready, session } from './helpers'
 
 describe('local storage',()=>{
   it('separates profiles and rejects stale writes from another tab',async()=>{
@@ -16,18 +16,15 @@ describe('local storage',()=>{
     expect((await b.get(PROFILE_IDS[0])).profile.notes).toBe('Private note')
     await a.delete(PROFILE_IDS[0])
   })
-  it('expires preferences after inactivity or 30 days and switches identities',()=>{
-    const storage=new MemoryStorage(),day=86400000,t=1000
-    rememberProfile(PROFILE_IDS[0],storage,t)
-    expect(readPreference(storage,t+6*day)).toBe(PROFILE_IDS[0])
-    expect(readPreference(storage,t+7*day)).toBeNull()
-    rememberProfile(PROFILE_IDS[0],storage,t)
-    for(let i=1;i<=5;i++)rememberProfile(PROFILE_IDS[0],storage,t+i*6*day-1)
-    expect(readPreference(storage,t+30*day)).toBeNull()
-    rememberProfile(PROFILE_IDS[0],storage,t)
-    rememberProfile(PROFILE_IDS[1],storage,t+1)
-    expect(readPreference(storage,t+2)).toBe(PROFILE_IDS[1])
-    storage.setItem(PREFERENCE_KEY,'invalid');expect(readPreference(storage,t)).toBeNull()
+  it('isolates cloud caches and preserves empty note drafts',async()=>{
+    const repo=new IndexedRepository(),a=ready()
+    await repo.cache(a)
+    expect(await repo.cached(PROFILE_IDS[1])).toBeNull()
+    await repo.draft(PROFILE_IDS[0],'session','')
+    expect(await repo.draft(PROFILE_IDS[0],'session')).toBe('')
+    expect(await repo.draft(PROFILE_IDS[1],'session')).toBeNull()
+    await repo.draft(PROFILE_IDS[0],'session',null)
+    expect(await repo.draft(PROFILE_IDS[0],'session')).toBeNull()
   })
   it('exports only known fields, validates identity, and migrates older backups',()=>{
     const s=ready();s.sessions=[session('2030-01-01')]

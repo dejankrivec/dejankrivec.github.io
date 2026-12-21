@@ -1,4 +1,3 @@
-export const PROFILE_IDS = ['dejan.krivec13@gmail.com', 'bogataj.eva8@gmail.com'] as const
 export type ProfileId = string
 export const GOALS = ['Improve FTP','Improve endurance','Improve climbing','Improve general performance','Custom'] as const
 export type Goal = typeof GOALS[number]
@@ -17,7 +16,7 @@ export interface Activity {
   id: string; fingerprint: string; source: string; sourceId?: string; sport: string;
   start: string; sourceTimezone?: string; elapsed?: number; moving?: number; distance?: number;
   elevation?: number; averagePower?: number; averageHeartRate?: number; averageCadence?: number;
-  samples: Sample[]; permissions: 'local-only'; filename: string
+  samples: Sample[]; permissions: 'local-only' | 'cloud-no-ai'; filename: string
 }
 export interface Session {
   id: string; planId: string; date: string; timezone: string; title: string; purpose: string;
@@ -29,8 +28,8 @@ export interface Note { id: string; sessionId: string; text: string; updated: st
 export interface FtpEntry { watts: number; date: string }
 export interface ImportFileResult { name: string; status: 'imported' | 'duplicate' | 'possible duplicate' | 'unsupported' | 'failed'; message: string; activityId?: string; batchIndex?:number }
 export interface ImportJob { id: string; created: string; state: 'queued' | 'processing' | 'completed' | 'partially completed' | 'interrupted' | 'failed'; files: ImportFileResult[]; total: number; source?:string; doneIndexes?:number[]; manifest?:{name:string;size:number}[] }
-export interface Proposal { id: string; version: number; noteId?: string; kind: 'plan' | 'adaptation'; explanation: string; sessions: Session[]; created: string; state: 'pending' | 'accepted' | 'canceled'; revisions: string[]; weeks?:number }
-export interface AiRequest { id:string; kind:string; state:'processing'|'completed'|'failed'|'unknown'; date:string }
+export interface Proposal { id: string; version: number; noteId?: string; kind: 'plan' | 'adaptation'; explanation: string; sessions: Session[]; created: string; state: 'pending' | 'accepted' | 'canceled'; revisions: string[]; weeks?:number; requestId?:string }
+export interface AiRequest { id:string; kind:string; state:'processing'|'completed'|'failed'|'unknown'; date:string; context?:{calendarVersion:number;start?:string;weeks?:number;noteId?:string;challenge?:string} }
 export interface Change { id: string; date: string; description: string; before: Session[]; after: Session[]; undone?: boolean }
 export interface Workspace {
   schema: 2; id: ProfileId; version: number; calendarVersion:number; profile: Profile; activities: Activity[]; pendingDuplicates:Activity[];
@@ -93,5 +92,5 @@ export interface Repository {
 }
 export interface AiProvider {
   validate(key:string, model:string): Promise<void>
-  generate(key:string, model:string, instruction:string, data:unknown, schema:object): Promise<unknown>
+  generate(key:string, model:string, instruction:string, data:unknown, schema:object,requestId?:string): Promise<unknown>
 }

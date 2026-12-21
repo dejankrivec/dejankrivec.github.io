@@ -1,0 +1,6 @@
+project_id = "veloflow"
+
+[functions.ai]
+# The handler verifies every bearer token with Supabase Auth.
+# This also supports projects using asymmetric JWT signing keys.
+verify_jwt = false

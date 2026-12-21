@@ -1,4 +1,4 @@
-import { newWorkspace, PROFILE_IDS, type ProfileId, type Repository, type Workspace } from '../domain/model'
+import { newWorkspace, type ProfileId, type Repository, type Workspace } from '../domain/model'
 import type { Exclusive } from '../application/workspace'
 export const withBrowserLock:Exclusive=async(name,work)=>{
   if(!navigator.locks)return work()
@@ -7,7 +7,7 @@ export const withBrowserLock:Exclusive=async(name,work)=>{
     return work()
   })
 }
-const DB='veloflow-local', VERSION=2
+const DB='veloflow-local', VERSION=3
 export class ConflictError extends Error { constructor(){super('This workspace changed in another tab. Reload and try again.')} }
 export function storageError(error:unknown):Error {
   if(error instanceof Error && (error.name==='QuotaExceededError'||error.name==='NS_ERROR_DOM_QUOTA_REACHED')) return new Error('Browser storage is full. Export a backup and free space before retrying.')
@@ -20,6 +20,8 @@ export function openDatabase():Promise<IDBDatabase> {
       const db=req.result
       if(!db.objectStoreNames.contains('workspaces')) db.createObjectStore('workspaces',{keyPath:'id'})
       if(!db.objectStoreNames.contains('files')) db.createObjectStore('files',{keyPath:'key'})
+      if(!db.objectStoreNames.contains('cloud-cache')) db.createObjectStore('cloud-cache',{keyPath:'id'})
+      if(!db.objectStoreNames.contains('drafts')) db.createObjectStore('drafts',{keyPath:'key'})
       if(event.oldVersion<2 && req.transaction) {
         const cursor=req.transaction.objectStore('workspaces').openCursor()
         cursor.onsuccess=()=>{const c=cursor.result;if(c){const v=c.value;if(v.schema===1){v.schema=2;v.pendingDuplicates??=[];v.changes??=[];v.requests??=[];v.calendarVersion??=0;v.proposals??=[];c.update(v)}c.continue()}}
@@ -33,6 +35,29 @@ export function openDatabase():Promise<IDBDatabase> {
 export class IndexedRepository implements Repository {
   private db:Promise<IDBDatabase>
   constructor(db=openDatabase()){this.db=db}
+  async cached(id:string):Promise<Workspace|null>{
+    const db=await this.db
+    return new Promise((resolve,reject)=>{
+      const r=db.transaction('cloud-cache').objectStore('cloud-cache').get(id)
+      r.onsuccess=()=>resolve(r.result??null);r.onerror=()=>reject(storageError(r.error))
+    })
+  }
+  async cache(state:Workspace):Promise<void>{
+    const db=await this.db
+    return new Promise((resolve,reject)=>{
+      const t=db.transaction('cloud-cache','readwrite');t.objectStore('cloud-cache').put(state)
+      t.oncomplete=()=>resolve();t.onabort=()=>reject(storageError(t.error))
+    })
+  }
+  async draft(profile:string,session:string,text?:string|null):Promise<string|null>{
+    const db=await this.db,key=profile+'|'+session
+    return new Promise((resolve,reject)=>{
+      const t=db.transaction('drafts',text===undefined?'readonly':'readwrite'),s=t.objectStore('drafts')
+      if(text===undefined){const r=s.get(key);r.onsuccess=()=>resolve(r.result?.text??null)}
+      else {if(text===null)s.delete(key);else s.put({key,text});t.oncomplete=()=>resolve(text)}
+      t.onabort=()=>reject(storageError(t.error))
+    })
+  }
   async get(id:ProfileId):Promise<Workspace>{
     const db=await this.db
     return new Promise((resolve,reject)=>{
@@ -60,8 +85,10 @@ export class IndexedRepository implements Repository {
   async delete(id:ProfileId):Promise<void>{
     const db=await this.db
     return new Promise((resolve,reject)=>{
-      const tx=db.transaction(['workspaces','files'],'readwrite')
+      const tx=db.transaction(['workspaces','files','cloud-cache','drafts'],'readwrite')
       tx.objectStore('workspaces').delete(id)
+      tx.objectStore('cloud-cache').delete(id)
+      tx.objectStore('drafts').delete(IDBKeyRange.bound(id+'|',id+'|\uffff'))
       const r=tx.objectStore('files').openCursor()
       r.onsuccess=()=>{const c=r.result;if(c){if(c.value.profile===id)c.delete();c.continue()}}
       tx.oncomplete=()=>resolve();tx.onabort=()=>reject(storageError(tx.error))
@@ -90,18 +117,4 @@ export class IndexedRepository implements Repository {
       tx.oncomplete=()=>resolve();tx.onabort=()=>reject(storageError(tx.error))
     })
   }
-}
-export const PREFERENCE_KEY='veloflow-profile'
-export function rememberProfile(id:ProfileId,storage:Storage=localStorage,now=Date.now()){
-  const old=readPreference(storage,now)
-  storage.setItem(PREFERENCE_KEY,JSON.stringify({id,created:old===id?JSON.parse(storage.getItem(PREFERENCE_KEY)!).created:now,active:now}))
-}
-export function readPreference(storage:Storage=localStorage,now=Date.now()):ProfileId|null {
-  try {
-    const raw=JSON.parse(storage.getItem(PREFERENCE_KEY)??'null')
-    if(!raw||!PROFILE_IDS.some(id=>id===raw.id)||!Number.isFinite(raw.created)||!Number.isFinite(raw.active)||now<raw.active||now-raw.created>=30*86400000||now-raw.active>=7*86400000){
-      storage.removeItem(PREFERENCE_KEY);return null
-    }
-    return raw.id
-  } catch {return null}
 }

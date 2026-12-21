@@ -1,4 +1,5 @@
-import { newWorkspace, PROFILE_IDS, type Profile, type Session, type Workspace } from '../src/domain/model'
+import { newWorkspace, type Profile, type Session, type Workspace } from '../src/domain/model'
+export const PROFILE_IDS=['00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002'] as const
 export function ready():Workspace{
   const s=newWorkspace(PROFILE_IDS[0],'UTC')
   s.profile={...s.profile,gender:'female',age:30,weight:65,goal:'Improve FTP',sessionsPerWeek:4,hoursPerWeek:6,

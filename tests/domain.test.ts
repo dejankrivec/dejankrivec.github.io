@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, interpretNotes, localDate, PROFILE_IDS, profileErrors } from '../src/domain/model'
+import { addDays, interpretNotes, localDate, profileErrors } from '../src/domain/model'
 import { acceptPlan, buildPlan, ftpAssessment, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../src/domain/planning'
 import { ready, rawPlan, session } from './helpers'
 import type { Activity, Proposal } from '../src/domain/model'

@@ -220,3 +220,4 @@ input[type=checkbox]{accent-color:var(--orange);width:17px;height:17px;flex-shri
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 @media(max-width:760px){.sidebar{visibility:hidden}.sidebar.open{visibility:visible}.hero-art{opacity:.23}.hero-content{z-index:1}}
 .login-form{max-width:480px}
+.sync-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:#52637b;margin-bottom:14px}

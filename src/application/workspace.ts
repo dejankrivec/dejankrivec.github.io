@@ -1,6 +1,6 @@
-import { localDate, uid, type AiProvider, type Profile, type ProfileId, type Repository, type Workspace, type Proposal } from '../domain/model'
-import { acceptPlan, recordChange, replacementScope } from '../domain/planning'
-import { acceptAdaptation, analyzeNote, generatePlan, saveNote } from './training'
+import { localDate, uid, type AiProvider, type Profile, type ProfileId, type Repository, type Workspace, type Proposal, type AiRequest } from '../domain/model'
+import { acceptPlan, buildPlan, recordChange, replacementScope } from '../domain/planning'
+import { acceptAdaptation, analyzeNote, buildAdaptation, generatePlan, saveNote } from './training'
 
 export type Exclusive = <T>(name:string,work:()=>Promise<T>)=>Promise<T>
 export class WorkspaceService {
@@ -19,18 +19,22 @@ export class WorkspaceService {
     this.queue=operation.catch(()=>{})
     return operation
   }
-  async reload(){await this.queue;return this.open()}
+  async reload(){
+    const operation=this.queue.then(()=>this.open())
+    this.queue=operation.catch(()=>{})
+    return operation
+  }
   async profile(p:Profile){
     return this.update(s=>({...s,profile:p}))
   }
-  private async request<T>(kind:string,run:()=>Promise<T>):Promise<T>{
-    return this.exclusive('veloflow-ai-'+this.id,()=>this.performRequest(kind,run))
+  private async request<T>(kind:string,run:(id:string)=>Promise<T>,context?:AiRequest['context']):Promise<T>{
+    return this.exclusive('veloflow-ai-'+this.id,()=>this.performRequest(kind,run,context))
   }
-  private async performRequest<T>(kind:string,run:()=>Promise<T>):Promise<T>{
+  private async performRequest<T>(kind:string,run:(id:string)=>Promise<T>,context?:AiRequest['context']):Promise<T>{
     const id=uid()
-    await this.update(s=>({...s,requests:[...s.requests,{id,kind,state:'processing',date:new Date().toISOString()}]}))
+    await this.update(s=>({...s,requests:[...s.requests,{id,kind,state:'processing',date:new Date().toISOString(),context}]}))
     try{
-      const result=await run()
+      const result=await run(id)
       await this.update(s=>({...s,requests:s.requests.map(r=>r.id===id?{...r,state:'completed'}:r)}))
       return result
     }catch(e){
@@ -40,9 +44,10 @@ export class WorkspaceService {
   }
   async plan(key:string,start:string,weeks:number){
     const snapshot=this.state
-    const result=await this.request('Plan generation',()=>generatePlan(this.ai,key,snapshot.profile,start,weeks,new Date(),snapshot.sessions))
+    let requestId=''
+    const result=await this.request('Plan generation',id=>{requestId=id;return generatePlan(this.ai,key,snapshot.profile,start,weeks,new Date(),snapshot.sessions,id)},{calendarVersion:snapshot.calendarVersion,start,weeks})
     const p:Proposal={id:uid(),version:snapshot.calendarVersion,kind:'plan',explanation:result.explanation,
-      sessions:result.sessions,weeks,created:new Date().toISOString(),state:'pending',revisions:[start]}
+      sessions:result.sessions,weeks,requestId,created:new Date().toISOString(),state:'pending',revisions:[start]}
     await this.update(s=>({...s,proposals:[...s.proposals,p]}))
     return p
   }
@@ -54,20 +59,44 @@ export class WorkspaceService {
     })
   }
   async cancel(id:string){return this.update(s=>({...s,proposals:s.proposals.map(p=>p.id===id?{...p,state:'canceled'}:p)}))}
-  async note(sessionId:string,text:string){
+  async note(sessionId:string,text:string,expectedText?:string){
     let id=''
-    await this.update(s=>{const r=saveNote(s,sessionId,text);id=r.note.id;return r.state})
+    await this.update(s=>{
+      if(expectedText!==undefined&&(s.notes.find(n=>n.sessionId===sessionId)?.text??'')!==expectedText)
+        throw new Error('This note changed on another device. Your draft is kept here. Reopen the session to compare it with the saved note.')
+      const r=saveNote(s,sessionId,text);id=r.note.id;return r.state
+    })
     return id
   }
   async suggestion(key:string,noteId:string,challenge='',previousId?:string){
     const snapshot=this.state,note=snapshot.notes.find(n=>n.id===noteId)
     if(!note)throw new Error('Save the note first.')
-    const p=await this.request('Note analysis',()=>analyzeNote(this.ai,key,snapshot,note,challenge))
+    let requestId=''
+    const result=await this.request('Note analysis',id=>{requestId=id;return analyzeNote(this.ai,key,snapshot,note,challenge,id)},{calendarVersion:snapshot.calendarVersion,noteId,challenge})
+    const p={...result,requestId}
     await this.update(s=>{
       const previous=s.proposals.find(x=>x.id===previousId)
       return {...s,...(previous?{proposals:[...s.proposals.map(x=>x.id===previousId?{...x,state:'canceled' as const}:x),{...p,revisions:[...previous.revisions,...p.revisions]}]}:{proposals:[...s.proposals,p]})}
     })
     return p
+  }
+  async recoverResult(requestId:string,raw:unknown){
+    return this.update(s=>{
+      if(s.proposals.some(p=>p.requestId===requestId))throw new Error('This result already has a proposal. Open Pending reviews.')
+      const request=s.requests.find(r=>r.id===requestId),context=request?.context
+      if(!context)throw new Error('The saved request has no recovery context. Generate a new preview.')
+      let proposal:Proposal
+      if(request.kind==='Plan generation'&&context.start&&context.weeks){
+        const result=buildPlan(s.profile,context.start,context.weeks,raw)
+        proposal={id:uid(),kind:'plan',version:context.calendarVersion,explanation:result.explanation,sessions:result.sessions,weeks:context.weeks,
+          state:'pending',created:new Date().toISOString(),revisions:[context.start],requestId}
+      }else{
+        const note=s.notes.find(n=>n.id===context.noteId)
+        if(!note)throw new Error('The original note is missing. Generate a new suggestion.')
+        proposal={...buildAdaptation(s,note,raw,context.challenge),version:context.calendarVersion,requestId}
+      }
+      return {...s,proposals:[...s.proposals,proposal],requests:s.requests.map(r=>r.id===requestId?{...r,state:'completed'}:r)}
+    })
   }
   async ftp(watts:number,applyFuture:boolean){
     if(!Number.isFinite(watts)||watts<50||watts>700)throw new Error('Enter FTP between 50 and 700 W.')

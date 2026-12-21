@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { ChevronLeft, ChevronRight, CalendarDays } from 'lucide-react'
 import { addDays, dayOfWeek, localDate, weekOf, type Session, type Workspace } from '../domain/model'
 import { DAYS, duration, formatDate, KindIcon, Pill } from './ui'
@@ -28,9 +28,34 @@ export function Calendar({state,onSession,compact=false}:{state:Workspace;onSess
     <div className="calendar-legend"><span><i className="legend cycling"/> Cycling</span><span><i className="legend strength"/> Strength</span><span><i className="legend recovery"/> Recovery</span></div>
   </section>
 }
-export function SessionDetails({session,state,onClose,onMove,onStatus,onNote,onAnalyze,onLink,onUndo}:{session:Session;state:Workspace;onClose:()=>void;
-  onMove:(date:string)=>Promise<void>;onStatus:(status:Session['status'])=>Promise<void>;onNote:(text:string)=>Promise<void>;onAnalyze:()=>Promise<void>;onLink:(id:string)=>Promise<void>;onUndo:()=>Promise<void>}){
+export function SessionDetails({session,state,onClose,onMove,onStatus,onNote,onAnalyze,onLink,onUndo,draft}:{session:Session;state:Workspace;onClose:()=>void;
+  onMove:(date:string)=>Promise<void>;onStatus:(status:Session['status'])=>Promise<void>;onNote:(text:string,expected:string)=>Promise<void>;onAnalyze:()=>Promise<void>;onLink:(id:string)=>Promise<void>;onUndo:()=>Promise<void>;
+  draft?:{load:()=>Promise<string|null>;save:(text:string)=>Promise<unknown>;clear:()=>Promise<unknown>}}){
   const [date,setDate]=useState(session.date),[note,setNote]=useState(state.notes.find(n=>n.sessionId===session.id)?.text??''),[link,setLink]=useState(session.activityId??''),[error,setError]=useState('')
+  const [noteStatus,setNoteStatus]=useState('Saved to account')
+  const base=useRef(note),current=useRef(note),timer=useRef<ReturnType<typeof setTimeout>|null>(null),saving=useRef<Promise<void>|null>(null)
+  useEffect(()=>{
+    let active=true
+    void draft?.load().then(text=>{
+      if(active&&text!=null&&current.current===base.current){current.current=text;setNote(text);setNoteStatus('Draft on this device. Review before saving.')}
+    }).catch(()=>{if(active)setError('The local draft could not be loaded.')})
+    return()=>{active=false;if(timer.current)clearTimeout(timer.current)}
+  },[session.id])
+  const save=async()=>{
+    if(timer.current)clearTimeout(timer.current)
+    if(saving.current)await saving.current
+    const text=current.current
+    if(text===base.current)return
+    const operation=(async()=>{
+      setNoteStatus('Saving…')
+      await onNote(text,base.current)
+      base.current=text
+      if(current.current===text){await draft?.clear();setNoteStatus('Saved to account')}
+    })()
+    saving.current=operation
+    try{await operation}catch(e){setNoteStatus('Draft saved on this device. Cloud save failed.');throw e}
+    finally{saving.current=null}
+  }
   const run=async(f:()=>Promise<void>)=>{try{setError('');await f()}catch(e){setError(e instanceof Error?e.message:String(e))}}
   return <div className="form-stack">
     <div className="detail-meta"><Pill tone={session.kind}><KindIcon kind={session.kind}/> {session.kind}</Pill><Pill>{session.status}</Pill><Pill>{formatDate(session.date,{weekday:'long',month:'short',day:'numeric'})}</Pill></div>
@@ -38,8 +63,15 @@ export function SessionDetails({session,state,onClose,onMove,onStatus,onNote,onA
     {session.status==='planned'&&<form className="inline-form" onSubmit={e=>{e.preventDefault();run(()=>onMove(date))}}><label>Move to date<input type="date" min={localDate(state.profile.timezone)} value={date} onChange={e=>setDate(e.target.value)} required/></label><button className="secondary">Preview move</button></form>}
     <label>Session status<select value={session.status} onChange={e=>run(()=>onStatus(e.target.value as Session['status']))}>{['planned','completed','skipped','canceled'].map(s=><option key={s}>{s}</option>)}</select></label>
     <label>Link an imported activity<select value={link} onChange={e=>{setLink(e.target.value);run(()=>onLink(e.target.value))}}><option value="">None</option>{state.activities.map(a=><option value={a.id} key={a.id}>{a.filename} · {a.start.slice(0,10)}</option>)}</select></label>
-    <label>Training note<textarea rows={4} value={note} maxLength={5000} onChange={e=>{const text=e.target.value;setNote(text);run(()=>onNote(text))}}/><small>Saved as you type.</small></label>
-    <button className="secondary fit" disabled={!note.trim()} onClick={()=>run(onAnalyze)}>Analyze note</button>
+    <label>Training note<textarea rows={4} value={note} maxLength={5000} onChange={e=>{
+      const text=e.target.value;current.current=text;setNote(text);setNoteStatus('Saving draft…')
+      void run(async()=>{await draft?.save(text);if(current.current===text)setNoteStatus('Draft on this device')})
+      if(timer.current)clearTimeout(timer.current)
+      timer.current=setTimeout(()=>{void run(save)},700)
+    }}/><small>{noteStatus}</small></label>
+    <button className="secondary fit" onClick={()=>run(save)}>Save note to account</button>
+    {note!==base.current&&<small>Saved version for comparison — {state.notes.find(n=>n.sessionId===session.id)?.text||'No note saved'}</small>}
+    <button className="secondary fit" disabled={!note.trim()} onClick={()=>run(async()=>{await save();await onAnalyze()})}>Analyze note</button>
     {state.changes.some(c=>!c.undone)&&<button className="text-btn fit" onClick={()=>run(onUndo)}>Undo latest calendar change</button>}
     {error&&<p role="alert" className="error-text">{error}</p>}
     <button className="primary fit" onClick={onClose}>Done</button>

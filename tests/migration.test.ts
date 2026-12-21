@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { describe, expect, it } from 'vitest'
 import { IndexedRepository, storageError } from '../src/infrastructure/storage'
-import { PROFILE_IDS } from '../src/domain/model'
+import { PROFILE_IDS } from './helpers'
 import { ready } from './helpers'
 describe('storage migration and failures',()=>{
   it('migrates a version-one database without losing records',async()=>{

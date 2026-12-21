@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { GOALS, interpretNotes, profileErrors, type Profile, type Goal } from '../domain/model'
 import { DAYS, Notice } from './ui'
 import { Save, Sparkles } from 'lucide-react'
-export function ProfileForm({profile,onSave}:{profile:Profile;onSave:(p:Profile)=>Promise<void>}){
+export function ProfileForm({profile,onSave}:{profile:Profile;onSave:(p:Profile,expected:Profile)=>Promise<void>}){
+  const baseline=useRef(profile)
   const [p,setP]=useState(profile),[errors,setErrors]=useState<string[]>([]),[saved,setSaved]=useState(false),[busy,setBusy]=useState(false)
   const set=<K extends keyof Profile>(k:K,v:Profile[K])=>{setP(old=>({...old,[k]:v}));setSaved(false)}
   const number=(v:string)=>v===''?null:Number(v)
@@ -10,7 +11,7 @@ export function ProfileForm({profile,onSave}:{profile:Profile;onSave:(p:Profile)
     e.preventDefault();const issues=profileErrors(p)
     if(!p.preferences.reviewed)issues.push('Review the planning preferences before saving.')
     setErrors(issues);if(issues.length)return
-    setBusy(true);try{await onSave(p);setSaved(true)}catch(e){setErrors([String(e)])}finally{setBusy(false)}
+    setBusy(true);try{await onSave(p,baseline.current);setSaved(true)}catch(e){setErrors([String(e)])}finally{setBusy(false)}
   }
   return <form onSubmit={submit} className="form-stack">
     <section className="panel form-section"><div className="section-title"><h2>Personal details</h2><p>Used to tailor your training workspace.</p></div>

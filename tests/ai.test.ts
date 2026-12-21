@@ -105,3 +105,22 @@ describe('explicit approvals',()=>{
     expect(stored.sessions[1].ftp).toBe(200)
   })
 })
+
+describe('cloud note conflicts and result recovery',()=>{
+  it('preserves a conflicting note and reconstructs an interrupted plan from saved output',async()=>{
+    let stored=ready()
+    stored.sessions=[session(addDays(localDate('UTC'),2))]
+    stored.notes=[{id:'note',sessionId:'s1',text:'From another device',updated:'now'}]
+    const repo:Repository={get:async()=>stored,save:async(s,v)=>stored={...s,version:v+1},delete:async()=>{}}
+    const ai:AiProvider={validate:async()=>{},generate:async()=>rawPlan()}
+    const service=new WorkspaceService(repo,ai,stored.id,()=>{})
+    await service.open()
+    await expect(service.note('s1','My draft','Original note')).rejects.toThrow('another device')
+    expect(stored.notes[0].text).toBe('From another device')
+    stored.requests=[{id:'request',kind:'Plan generation',state:'unknown',date:'now',context:{calendarVersion:0,start:localDate('UTC'),weeks:1}}]
+    await service.recoverResult('request',rawPlan())
+    expect(stored.proposals[0].requestId).toBe('request')
+    expect(stored.sessions).toHaveLength(1)
+    await expect(service.recoverResult('request',rawPlan())).rejects.toThrow('already')
+  })
+})
