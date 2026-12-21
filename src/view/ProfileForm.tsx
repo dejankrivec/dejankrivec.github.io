@@ -16,6 +16,7 @@ export function ProfileForm({profile,onSave}:{profile:Profile;onSave:(p:Profile,
   return <form onSubmit={submit} className="form-stack">
     <section className="panel form-section"><div className="section-title"><h2>Personal details</h2><p>Used to tailor your training workspace.</p></div>
       <div className="form-grid">
+        <label>Display name<input value={p.displayName??''} maxLength={80} autoComplete="nickname" onChange={e=>set('displayName',e.target.value)}/><small>Shown on your dashboard. Leave blank to use your email.</small></label>
         <label>Gender<select value={p.gender} onChange={e=>set('gender',e.target.value as Profile['gender'])}><option value="">Select gender</option><option value="male">Male</option><option value="female">Female</option></select></label>
         <label>Age<input type="number" min="18" max="100" value={p.age??''} onChange={e=>set('age',number(e.target.value))}/></label>
         <label>Weight (kg)<input type="number" min="30" max="250" step="0.1" value={p.weight??''} onChange={e=>set('weight',number(e.target.value))}/></label>

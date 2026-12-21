@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Activity as ActivityIcon, ArrowDownToLine, ArrowRight, BarChart3, Bike, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, Database, FileUp, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, Plus, Settings2, ShieldCheck, Sparkles, Target, Timer, Upload, UserRound, Users, X } from 'lucide-react'
 import { addDays, localDate, profileErrors, uid, weekOf, type ProfileId, type Proposal, type Session, type Workspace } from '../domain/model'
-import { acceptPlan, ftpAssessment, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../domain/planning'
+import { acceptPlan, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../domain/planning'
 import { IndexedRepository, withBrowserLock } from '../infrastructure/storage'
 import { CloudAiProvider } from '../infrastructure/cloud-ai'
 import { SupabaseRepository, type SyncStatus } from '../infrastructure/cloud'
@@ -41,19 +41,19 @@ function Shell({children,page,onNavigate,onSignout,id,ready=false}:{children:Rea
   const [menu,setMenu]=useState(false)
   const navigate=(p:Page)=>{onNavigate?.(p);setMenu(false)}
   return <div className="app-shell">
-    <aside className={'sidebar '+(menu?'open':'')}>
-      <div className="brand"><BrandMark/><div><strong>VeloFlow</strong><small>Training workspace</small></div><button className="icon-btn mobile-close" onClick={()=>setMenu(false)} aria-label="Close navigation"><X size={20}/></button></div>
+    {ready&&<aside className={'sidebar '+(menu?'open':'')}>
+      <div className="brand"><BrandMark/><div><strong>CyclingGoats</strong><small>Training workspace</small></div><button className="icon-btn mobile-close" onClick={()=>setMenu(false)} aria-label="Close navigation"><X size={20}/></button></div>
       <div className="nav-label">WORKSPACE</div>
       <nav aria-label="Main navigation">{nav.map(({name,icon:Icon})=><button key={name} disabled={!ready} className={page===name?'nav-item active':'nav-item'} onClick={()=>navigate(name)}><Icon size={20}/><span>{name}</span>{page===name&&<span className="nav-indicator"/>}</button>)}</nav>
       <div className="sidebar-bottom">
         <div className="local-card"><ShieldCheck size={19}/><div><strong>Cloud workspace</strong><small>Synced with your account</small></div></div>
         {id&&<button className="switch" onClick={onSignout}><Users size={17}/> Sign out</button>}
       </div>
-    </aside>
-    {menu&&<button aria-label="Close navigation" className="scrim" onClick={()=>setMenu(false)}/>}
+    </aside>}
+    {ready&&menu&&<button aria-label="Close navigation" className="scrim" onClick={()=>setMenu(false)}/>}
     <div className="main-wrap">
-      <header className="topbar"><div className="breadcrumb"><button className="icon-btn menu-btn" aria-label="Open navigation" onClick={()=>setMenu(true)}><Menu size={21}/></button><span>Workspace</span><span className="crumb-slash">/</span><strong>{page}</strong></div>
-        <div className="top-right"><span className="local-indicator"><span/> Cloud sync</span>{id?<button className="account-btn" onClick={onSignout} title="Sign out"><span className="avatar">{id[0].toUpperCase()}</span><span className="account-name">{id.split('@')[0]}</span><ChevronDown size={16}/></button>:<span className="account-btn static"><span className="avatar"><UserRound size={17}/></span> Guest</span>}</div>
+      <header className="topbar"><div className="breadcrumb">{ready?<><button className="icon-btn menu-btn" aria-label="Open navigation" onClick={()=>setMenu(true)}><Menu size={21}/></button><span>Workspace</span><span className="crumb-slash">/</span><strong>{page}</strong></>:<div className="entry-brand"><BrandMark/><strong>CyclingGoats</strong></div>}</div>
+        {ready&&<div className="top-right"><span className="local-indicator"><span/> Cloud sync</span>{id&&<button className="account-btn" onClick={()=>navigate('Profile')} aria-label="Open profile" title="Open profile"><span className="avatar">{id[0].toUpperCase()}</span><span className="account-name">{id.split('@')[0]}</span><ChevronDown size={16}/></button>}</div>}
       </header>
       <main className="main-content">{children}</main>
     </div>
@@ -63,7 +63,7 @@ function Entry(){
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const submit=async(e:React.FormEvent)=>{
     e.preventDefault()
-    if(!supabase){setError('Sign-in is not configured. See the setup instructions.');return}
+    if(!supabase){setError('Sign-in is temporarily unavailable. Please try again later.');return}
     setBusy(true);setError('')
     try{const {error}=await supabase.auth.signInWithPassword({email:email.trim(),password});if(error)throw error;setPassword('')}
     catch(e){setError(errorText(e))}
@@ -72,16 +72,15 @@ function Entry(){
   return <Shell page="Welcome">
     <section className="hero entry-hero"><HeroArt/><div className="hero-content"><div className="eyebrow"><Bike size={15}/> CYCLING TRAINING</div>
       <h1>Ride with a plan.</h1><p>Your training, organized in one workspace.</p></div></section>
-    <div className="entry-section"><div className="page-heading"><div className="overline">WELCOME BACK</div><h2>Sign in</h2><p>Enter your email and password to continue.</p></div>
+    <div className="entry-section"><div className="page-heading"><h2>Sign in</h2><p>Enter your email and password to continue.</p></div>
       <form className="panel form-stack login-form" onSubmit={submit}>
         <label>Email<input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
         <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>
         {error&&<Notice kind="error">{error}</Notice>}
-        {!supabase&&<Notice kind="error">Sign-in is not configured. Set up Supabase using the project instructions.</Notice>}
+        {!supabase&&<Notice kind="error">Sign-in is temporarily unavailable. Please try again later.</Notice>}
         <button className="primary fit" disabled={busy||!supabase}>{busy?'Signing in…':'Sign in'}</button>
       </form>
     </div>
-    <div className="privacy-note"><ShieldCheck size={22}/><div><strong>Your training across devices</strong><p>Sign in to sync your training through Supabase. Each account has its own records.</p></div></div>
   </Shell>
 }
 function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:string;apiKey:string;setKey:(s:string)=>void;onSignout:()=>void}){
@@ -90,7 +89,6 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const [importSource,setImportSource]=useState('Device'),[sessionId,setSessionId]=useState(''),[proposalId,setProposalId]=useState(''),[moveDate,setMoveDate]=useState(''),[moveVersion,setMoveVersion]=useState(0),[movePreview,setMovePreview]=useState<ReturnType<typeof reschedule>|null>(null)
   const [sync,setSync]=useState<SyncStatus>({state:'loading',message:'Loading cloud records…'}),[legacy,setLegacy]=useState<Workspace|null>(null)
   const [backup,setBackup]=useState<Workspace|null>(null),[backupVersion,setBackupVersion]=useState(0),[analysisNote,setAnalysisNote]=useState(''),[challenge,setChallenge]=useState('')
-  const assessment=useMemo(()=>state?ftpAssessment(state):null,[state?.activities])
   const serviceRef=useRef<WorkspaceService|null>(null),alive=useRef(true),running=useRef(false)
   const ai=useMemo(()=>new CloudAiProvider(supabase!),[])
   const cloud=useMemo(()=>new SupabaseRepository(supabase!,id,repo,status=>{if(alive.current)setSync(status)}),[id])
@@ -186,7 +184,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const recent=[...state.activities].sort((a,b)=>b.start.localeCompare(a.start))
   const lastImport=[...state.imports].sort((a,b)=>b.created.localeCompare(a.created))[0]
   const upcoming=state.sessions.filter(s=>s.status==='planned'&&s.date>=today).sort((a,b)=>a.date.localeCompare(b.date))
-  const displayName=email.split('@')[0]||'rider'
+  const displayName=state.profile.displayName?.trim()||email||'rider'
   const saveProfile=async(p:Workspace['profile'],expected:Workspace['profile'])=>{
     await service.update(s=>{if(JSON.stringify(s.profile)!==JSON.stringify(expected))throw new Error('Your profile changed on another device. Reopen Profile to review the saved settings.');return {...s,profile:p,calendarVersion:s.calendarVersion+1,ftpHistory:s.profile.ftp==null&&p.ftp!=null?[...s.ftpHistory,{watts:p.ftp,date:localDate(p.timezone)}]:s.ftpHistory}})
     setToast('Profile saved.');setPage('Dashboard')
@@ -206,7 +204,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     {error&&!modal&&<Notice kind="error">{error} <button className="text-btn" onClick={()=>run(()=>service.reload())}>Reload workspace</button></Notice>}
     <div className="sync-bar" role="status">{sync.message}{sync.lastSync&&<small> · Last checked {new Date(sync.lastSync).toLocaleTimeString()}</small>} <button className="text-btn" onClick={()=>run(()=>service.reload())}>Refresh</button></div>
     {legacy&&<section className="panel below"><h2>Training data found on this device</h2><p>{legacy.activities.length} activities and {legacy.sessions.length} sessions can be uploaded. This replaces your current cloud training data after confirmation. Your AI key is unaffected.</p>
-      <div className="button-row"><button className="secondary" onClick={()=>download('veloflow-local-backup.json',exportBackup(legacy))}>Export local backup</button>
+      <div className="button-row"><button className="secondary" onClick={()=>download('cyclinggoats-local-backup.json',exportBackup(legacy))}>Export local backup</button>
       <button className="primary" onClick={()=>{setBackup(legacy);setBackupVersion(state.version);open('restore')}}>Review upload to account</button>
       <button className="text-btn" onClick={()=>{localStorage.setItem('veloflow-migrated-'+id,String(legacy.version));setLegacy(null)}}>Keep cloud data</button></div></section>}
     {toast&&<div className="toast" role="status"><CheckCircle2 size={17}/>{toast}</div>}
@@ -217,7 +215,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       </div></section>
       {!complete&&<div className="onboard-banner"><div className="banner-icon"><ClipboardList size={22}/></div><div><strong>Complete your training profile</strong><p>Add your goals and availability to unlock imports and training plans.</p></div><button className="primary" onClick={()=>navigate('Profile')}>Complete profile <ArrowRight size={16}/></button></div>}
       <div className="stats-grid">
-        <Stat icon={<Gauge/>} label="Current FTP" value={state.profile.ftp?state.profile.ftp+' W':'Not set'} detail={assessment?'Estimate available':'No pending estimate'} action={()=>open('ftp')}/>
+        <Stat icon={<Gauge/>} label="Current FTP" value={state.profile.ftp?state.profile.ftp+' W':'Not set'} detail={state.profile.ftp?'Manually set':'Add your FTP'} action={()=>open('ftp')}/>
         <Stat icon={<Timer/>} label="Weekly training" value={duration(completed)} detail={duration(planned)+' planned remaining'}/>
         <Stat icon={<Target/>} label="Training goal" value={state.profile.goal||'Not set'} detail={complete?'Profile complete':'Profile needs setup'} action={()=>navigate('Profile')}/>
         <Stat icon={<KeyRound/>} label="AI credential" value={apiKey?'Connected':'Not configured'} detail={apiKey?'Saved for your account':'Required for plan generation'} action={()=>open('ai')}/>
@@ -263,7 +261,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     {page==='Settings'&&<><PageHeading title="Settings" description="Manage credentials and shared training data."/>
       <section className="panel"><div className="panel-title"><h2><KeyRound size={19}/> AI provider</h2><Pill tone={apiKey?'success':'neutral'}>{apiKey?'Connected':'Not configured'}</Pill></div><p>OpenAI · {state.profile.model}. Your key is encrypted on Supabase and used by the AI service. It is available on your other devices.</p><button className="secondary" onClick={()=>open('ai')}>Manage credential</button></section>
       <section className="panel below"><h2><Database size={19}/> Account data</h2><p>Training records sync through Supabase. A cache is kept on this device. Export a backup regularly.</p>
-        <div className="button-row"><button className="secondary" onClick={()=>download('veloflow-backup-'+today+'.json',exportBackup(state))}><ArrowDownToLine size={17}/> Export backup</button>
+        <div className="button-row"><button className="secondary" onClick={()=>download('cyclinggoats-backup-'+today+'.json',exportBackup(state))}><ArrowDownToLine size={17}/> Export backup</button>
           <label className="secondary file-label"><Upload size={17}/> Restore backup<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];if(f)run(async()=>{const b=validateBackup(await f.text(),id);setBackup(b);setBackupVersion(state.version);open('restore')});e.target.value=''}}/></label>
           <button className="danger" disabled={busy} onClick={()=>open('delete')}>Delete shared training data</button></div>
       </section>
@@ -337,7 +335,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       </div>
     </Dialog>}
     {modal==='ftp'&&<Dialog title="Review FTP" onClose={close}>
-      <FtpForm state={state} assessment={assessment} onSave={async(w,apply)=>{await service.ftp(w,apply);close();setToast('FTP updated.')}}/>
+      <FtpForm state={state} onSave={async(w,apply)=>{await service.ftp(w,apply);close();setToast('FTP updated.')}}/>
     </Dialog>}
     {modal==='analyze'&&<Dialog title="Analyze training note" onClose={close}>
       <div className="form-stack"><p>Your note is saved. OpenAI will receive the note and a summary of up to 30 future sessions. It may incur API charges.</p>
@@ -398,12 +396,12 @@ function PlanForm({state,connected,onConnect,onGenerate,busy}:{state:Workspace;c
     {error&&<Notice kind="error">{error}</Notice>}
   </form>
 }
-function FtpForm({state,assessment,onSave}:{state:Workspace;assessment:ReturnType<typeof ftpAssessment>;onSave:(w:number,a:boolean)=>Promise<void>}){
-  const [watts,setWatts]=useState(state.profile.ftp??assessment?.watts??''),[apply,setApply]=useState(false),[error,setError]=useState('')
+function FtpForm({state,onSave}:{state:Workspace;onSave:(w:number,a:boolean)=>Promise<void>}){
+  const [watts,setWatts]=useState(state.profile.ftp??''),[apply,setApply]=useState(false),[error,setError]=useState('')
   const future=state.sessions.filter(s=>s.status==='planned'&&s.date>=localDate(state.profile.timezone)&&s.kind==='cycling')
   return <form className="form-stack" onSubmit={async e=>{e.preventDefault();try{await onSave(Number(watts),apply)}catch(e){setError(errorText(e))}}}>
     <p>Current FTP {state.profile.ftp?state.profile.ftp+' W':'is not set'}.</p>
-    {assessment?<div className="inset"><strong>Suggested {assessment.watts} W · moderate confidence</strong><p>Based on two recent 20-minute power efforts at 95%. This is an estimate, not a measured threshold.</p>{assessment.evidence.map(x=><small key={x}>{x}</small>)}<button type="button" className="secondary" onClick={()=>setWatts(assessment.watts)}>Use estimate</button></div>:<Notice>Two recent rides with at least 20 minutes of continuous power are needed for an estimate. Enter a known FTP or perform a suitable supervised threshold assessment. RPE training remains available.</Notice>}
+
     <label>FTP (watts)<input type="number" min="50" max="700" value={watts} onChange={e=>setWatts(e.target.value===''?'':Number(e.target.value))} required/></label>
     <label className="check"><input type="checkbox" checked={apply} onChange={e=>setApply(e.target.checked)}/> Update eligible future cycling targets</label>
     {apply&&<div className="inset"><strong>Target preview</strong>{future.map(s=>{const m=s.intensity.match(/\((\d+)% FTP\)/);return <p key={s.id}>{s.date} · {s.title} · {s.intensity} → {m?Math.round(Number(watts)*Number(m[1])/100)+' W':'unchanged (RPE)'}</p>})}</div>}

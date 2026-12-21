@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { addDays, interpretNotes, localDate, profileErrors } from '../src/domain/model'
-import { acceptPlan, buildPlan, ftpAssessment, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../src/domain/planning'
+import { acceptPlan, buildPlan, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../src/domain/planning'
 import { ready, rawPlan, session } from './helpers'
-import type { Activity, Proposal } from '../src/domain/model'
+import type { Proposal } from '../src/domain/model'
 
 describe('profile and dates',()=>{
   it('requires core fields and checks conflicting constraints',()=>{
@@ -57,15 +57,7 @@ describe('planning and calendar',()=>{
     expect(()=>reschedule({...s,profile:{...s.profile,days:[1]}},'s1','2030-01-01')).toThrow()
     expect(()=>undoChange({...next,sessions:[]},next.changes[0].id)).toThrow()
   })
-  it('requires recent continuous power from two rides for FTP',()=>{
-    const s=ready(),now=new Date(),start=new Date(now.getTime()-86400000*2)
-    const samples=Array.from({length:1201},(_,i)=>({time:new Date(start.getTime()+i*1000).toISOString(),watts:250}))
-    const a:Activity={id:'a',fingerprint:'a',source:'Device',sport:'cycling',start:start.toISOString(),samples,permissions:'local-only',filename:'a.fit'}
-    expect(ftpAssessment({...s,activities:[a]})).toBeNull()
-    expect(ftpAssessment({...s,activities:[a,{...a,id:'b',filename:'b.fit',start:new Date(start.getTime()-86400000).toISOString(),samples:samples.map(x=>({...x,time:new Date(Date.parse(x.time)-86400000).toISOString()}))}]})?.watts).toBe(238)
-    expect(ftpAssessment({...s,activities:[{...a,samples:[]},{...a,samples:[]}]})).toBeNull()
-    expect(s.profile.ftp).toBeNull()
-  })
+
 })
 
 describe('training load and recovery constraints',()=>{

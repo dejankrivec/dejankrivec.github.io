@@ -153,25 +153,3 @@ export function undoChange(state:Workspace,id:string):Workspace {
   if(!c||c.undone||JSON.stringify(state.sessions)!==JSON.stringify(c.after)) throw new Error('Later calendar changes prevent undo.')
   return {...state,calendarVersion:state.calendarVersion+1,sessions:c.before,changes:state.changes.map(x=>x.id===id?{...x,undone:true}:x)}
 }
-export function ftpAssessment(state:Workspace,now=new Date()):{watts:number;confidence:'moderate';evidence:string[]}|null {
-  const cutoff=now.getTime()-42*86400000
-  const efforts:{watts:number;activity:string;day:string}[]=[]
-  for(const a of state.activities){
-    if(!/cycl|ride|bik/i.test(a.sport)||Date.parse(a.start)<cutoff||Date.parse(a.start)>now.getTime()) continue
-    const samples=a.samples.filter(s=>s.watts!=null&&s.watts>=0&&s.watts<=2000).sort((x,y)=>x.time.localeCompare(y.time))
-    // Require near-contiguous 20-minute data, at most 5 seconds between samples.
-    let left=0, sum=0, best=0
-    for(let right=0;right<samples.length;right++){
-      const t=Date.parse(samples[right].time)
-      if(right && t-Date.parse(samples[right-1].time)>5000){left=right;sum=0}
-      sum+=samples[right].watts!
-      while(left<right&&t-Date.parse(samples[left].time)>1200000){sum-=samples[left].watts!;left++}
-      if(t-Date.parse(samples[left].time)>=1195000 && right-left>=239 && right-left<=1200) best=Math.max(best,sum/(right-left+1))
-    }
-    if(best>=60&&best<=740) efforts.push({watts:Math.round(best*.95),activity:a.filename,day:a.start.slice(0,10)})
-  }
-  efforts.sort((a,b)=>b.watts-a.watts)
-  const distinct=efforts.filter((e,i)=>efforts.findIndex(x=>x.day===e.day)===i)
-  if(distinct.length<2)return null
-  return {watts:distinct[1].watts,confidence:'moderate',evidence:distinct.slice(0,2).map(e=>e.activity+' · '+e.watts+' W estimate')}
-}

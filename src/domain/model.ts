@@ -5,7 +5,7 @@ export type Kind = 'cycling' | 'strength' | 'recovery'
 export type Status = 'planned' | 'completed' | 'skipped' | 'canceled'
 export interface Preferences { upper: number; lower: number; reviewed: boolean }
 export interface Profile {
-  id: ProfileId; gender: '' | 'male' | 'female'; age: number | null; weight: number | null;
+  id: ProfileId; displayName?:string; gender: '' | 'male' | 'female'; age: number | null; weight: number | null;
   ftp: number | null; goal: Goal | ''; customGoal: string; sessionsPerWeek: number | null;
   hoursPerWeek: number | null; days: number[]; maxMinutes: number; notes: string;
   timezone: string; experience: 'beginner' | 'intermediate' | 'experienced';
@@ -45,6 +45,7 @@ export function newWorkspace(id: ProfileId, timezone = Intl.DateTimeFormat().res
 }
 export function profileErrors(p: Profile): string[] {
   const e: string[] = []
+  if(p.displayName!==undefined && (typeof p.displayName!=='string'||p.displayName.length>80)) e.push('Display name must be at most 80 characters.')
   if (!['male','female'].includes(p.gender)) e.push('Choose a gender.')
   if (!Number.isInteger(p.age) || !p.age || p.age < 18 || p.age > 100) e.push('Age must be between 18 and 100.')
   if (!p.weight || !Number.isFinite(p.weight) || p.weight < 30 || p.weight > 250) e.push('Weight must be between 30 and 250 kg.')

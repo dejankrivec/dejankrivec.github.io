@@ -9,7 +9,7 @@ export function Dialog({title,children,onClose,wide=false}:{title:string;childre
     <div className="dialog-body">{children}</div>
   </dialog>
 }
-export function BrandMark(){return <svg viewBox="0 0 42 42" aria-hidden="true" className="brand-mark"><rect width="42" height="42" rx="13" fill="#f06439"/><path d="M8 26l9-13 6 9 5-7 7 11H8z" fill="none" stroke="white" strokeWidth="2.7" strokeLinejoin="round"/><path d="M14 30h17" stroke="white" strokeWidth="2.2" strokeLinecap="round"/></svg>}
+export function BrandMark(){return <img src={import.meta.env.BASE_URL+'cyclinggoats.svg'} alt="" className="brand-mark"/>}
 export function HeroArt(){
   const contours=Array.from({length:15},(_,i)=>i)
   return <svg className="hero-art" viewBox="0 0 560 270" preserveAspectRatio="xMidYMid slice" aria-hidden="true">

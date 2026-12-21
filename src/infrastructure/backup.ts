@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { GOALS, validDate, type ProfileId, type Workspace } from '../domain/model'
 const str=z.string().max(10000), n=z.number().finite(), opt=n.optional(), id=z.string().min(1).max(200)
-const profile=z.object({id:z.string().min(1).max(200),gender:z.enum(['','male','female']),age:n.nullable(),weight:n.nullable(),ftp:n.nullable(),
+const profile=z.object({id:z.string().min(1).max(200),displayName:z.string().max(80).optional(),gender:z.enum(['','male','female']),age:n.nullable(),weight:n.nullable(),ftp:n.nullable(),
   goal:z.enum(['',...GOALS]),customGoal:str,sessionsPerWeek:n.nullable(),hoursPerWeek:n.nullable(),days:z.array(n).max(7),
   maxMinutes:n,notes:str,timezone:str,experience:z.enum(['beginner','intermediate','experienced']),weekStart:z.union([z.literal(0),z.literal(1)]),
   provider:z.enum(['openai','openrouter']),model:z.enum(['openai/gpt-4.1-mini','openai/gpt-4.1']),

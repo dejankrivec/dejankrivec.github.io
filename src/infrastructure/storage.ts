@@ -29,7 +29,7 @@ export function openDatabase():Promise<IDBDatabase> {
     }
     req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)}
     req.onerror=()=>reject(storageError(req.error))
-    req.onblocked=()=>reject(new Error('Close other VeloFlow tabs to update local storage.'))
+    req.onblocked=()=>reject(new Error('Close other CyclingGoats tabs to update local storage.'))
   })
 }
 export class IndexedRepository implements Repository {

@@ -1,4 +1,4 @@
-# VeloFlow
+# CyclingGoats
 
 A cycling training workspace built with React, TypeScript and Vite. GitHub Pages serves the frontend. Supabase provides authentication, shared training storage and secure per-user AI credentials.
 
@@ -55,7 +55,7 @@ With the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/g
 ```sh
 supabase login
 supabase link --project-ref YOUR_PROJECT_REF
-supabase db push
+supabase db push --remote
 supabase functions deploy ai
 ```
 

@@ -18,7 +18,9 @@ svg{flex-shrink:0}
 .app-shell{min-height:100vh;display:flex}
 .sidebar{width:242px;flex-shrink:0;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:27px 17px 18px;position:sticky;top:0;height:100vh;z-index:5}
 .brand{display:flex;align-items:center;gap:12px;padding:0 6px 39px}
-.brand-mark{width:43px;height:43px;filter:drop-shadow(0 3px 4px #d65b3333)}
+.brand-mark{width:43px;height:43px;flex-shrink:0;filter:drop-shadow(0 3px 4px #17283e26)}
+.entry-brand{display:flex;align-items:center;gap:10px;font-size:20px;letter-spacing:-.04em}
+.entry-brand .brand-mark{width:36px;height:36px}
 .brand strong{display:block;font-size:24px;letter-spacing:-.065em;line-height:1.1;color:#18263a}
 .brand small{display:block;font-size:12px;margin-top:3px;letter-spacing:.01em}
 .nav-label,.overline{font-size:11px;font-weight:750;letter-spacing:.14em;color:#728198}
