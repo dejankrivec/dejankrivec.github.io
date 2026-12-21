@@ -120,11 +120,15 @@ const bands = {
   vo2: { watts: [105, 120], rpe: [8, 9] },
   strength: { watts: [], rpe: [4, 6] }
 }
+export function workoutPowerRange(effort: (typeof efforts)[number], ftp: number): [number,number] | undefined {
+  const {watts}=bands[effort]
+  return watts.length?[Math.round(ftp*watts[0]/100),Math.round(ftp*watts[1]/100)]:undefined
+}
 export function workoutTargets(workout: StructuredWorkout, ftp: number | null): string[] {
   return workout.sets.map(set => {
     const steps = set.steps.map(step => {
-      const { watts, rpe } = bands[step.effort]
-      const target = ftp && watts.length ? `${Math.round(ftp * watts[0] / 100)}–${Math.round(ftp * watts[1] / 100)} W` : `RPE ${rpe.join('–')}`
+      const range=ftp?workoutPowerRange(step.effort,ftp):undefined
+      const target = range ? `${range[0]}–${range[1]} W` : `RPE ${bands[step.effort].rpe.join('–')}`
       const length = step.seconds % 60 === 0 ? `${step.seconds / 60} min` : `${Math.floor(step.seconds / 60)} min ${step.seconds % 60} s`
       return `${length} ${step.phase} (${target})`
     })

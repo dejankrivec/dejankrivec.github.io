@@ -1,4 +1,4 @@
-import type { AiProvider } from '../domain/model.ts'
+import type { AiProvider } from '../domain/ai-provider.ts'
 const BASE='https://api.openai.com/v1'
 export const MODELS=['openai/gpt-4.1-mini','openai/gpt-4.1'] as const
 export function providerError(status:number,body:string):string {

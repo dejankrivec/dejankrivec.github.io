@@ -1,4 +1,6 @@
 import type { PlanningMetadata, StructuredPlanInput, StructuredWorkout } from './structured-planning'
+import type { FitTiming, PowerAnalysis } from './interval-power'
+export type { AiProvider } from './ai-provider'
 
 export type ProfileId = string
 export const GOALS = ['Improve FTP','Improve endurance','Improve climbing','Improve general performance','Custom'] as const
@@ -18,6 +20,7 @@ export interface Activity {
   id: string; fingerprint: string; source: string; sourceId?: string; sport: string;
   name?: string; tss?: number;
   sampleCount?: number;
+  fitTiming?: FitTiming;
   start: string; sourceTimezone?: string; elapsed?: number; moving?: number; distance?: number;
   elevation?: number; averagePower?: number; averageHeartRate?: number; averageCadence?: number;
   samples: Sample[]; permissions: 'local-only' | 'cloud-no-ai'; filename: string
@@ -28,6 +31,9 @@ export interface Session {
   recovery: number; cooldown: number; intensity: string; rpe: number; ftp: number | null;
   status: Status; activityId?: string; instructions?:string
   workout?: StructuredWorkout
+  actualRpe?: number
+  modified?: boolean
+  powerAnalysis?: PowerAnalysis
 }
 export interface Note { id: string; sessionId: string; text: string; updated: string }
 export interface FtpEntry { watts: number; date: string }
@@ -98,8 +104,4 @@ export interface Repository {
   get(id:ProfileId): Promise<Workspace>
   save(state:Workspace, expectedVersion:number): Promise<Workspace>
   delete(id:ProfileId): Promise<void>
-}
-export interface AiProvider {
-  validate(key:string, model:string): Promise<void>
-  generate(key:string, model:string, instruction:string, data:unknown, schema:object,requestId?:string): Promise<unknown>
 }

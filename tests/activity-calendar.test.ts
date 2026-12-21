@@ -11,6 +11,7 @@ import { ready, session } from './helpers'
 
 const ride=(over:Partial<Activity>={}):Activity=>({id:'a',fingerprint:'hash',source:'Strava',sport:'cycling',start:'2030-01-01T10:00:00Z',
   elapsed:3600,filename:'123456789.gpx',samples:[],permissions:'local-only',...over})
+const afterRide=new Date('2030-01-02T12:00:00Z')
 
 describe('activity calendar',()=>{
   it('uses profile dates, readable fallbacks and known sources',()=>{
@@ -26,19 +27,19 @@ describe('activity calendar',()=>{
   it('suggests only compatible planned workouts and links once with undo',()=>{
     const s=ready(),a=ride();s.activities=[a]
     s.sessions=[session('2030-01-01'),session('2030-01-02','next'),{...session('2030-01-01','strength'),kind:'strength'}]
-    expect(matchCandidates(s,a).map(x=>x.id)).toEqual(['s1'])
+    expect(matchCandidates(s,a,afterRide).map(x=>x.id)).toEqual(['s1'])
     expect(matchScore({...a,elapsed:900},s.sessions[0],'UTC')).toBeNull()
-    const linked=linkWorkout(s,'s1','a')
+    const linked=linkWorkout(s,'s1','a',afterRide)
     expect(linked.sessions[0]).toMatchObject({status:'completed',activityId:'a'})
     expect(calendarActivities(linked)).toEqual([])
-    expect(()=>linkWorkout(linked,'next','a')).toThrow('already linked')
+    expect(()=>linkWorkout(linked,'next','a',afterRide)).toThrow('already linked')
     expect(linkWorkout(linked,'s1','').sessions[0].status).toBe('planned')
     expect(undoChange(linked,linked.changes[0].id).sessions).toEqual(s.sessions)
   })
   it('shows rides linked only to canceled workouts and permits relinking',()=>{
     const s=ready();s.activities=[ride()];s.sessions=[{...session('2030-01-01'),status:'canceled',activityId:'a'},session('2030-01-01','next')]
     expect(calendarActivities(s)).toHaveLength(1)
-    const linked=linkWorkout(s,'next','a')
+    const linked=linkWorkout(s,'next','a',afterRide)
     expect(linked.sessions[0].activityId).toBeUndefined()
     expect(linked.sessions[1].activityId).toBe('a')
   })

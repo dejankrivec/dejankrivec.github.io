@@ -2,6 +2,7 @@ import { Decoder, Stream } from '@garmin/fitsdk'
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import { unzipSync } from 'fflate'
 import type { Activity, Sample } from '../domain/model'
+import type { FitTiming } from '../domain/interval-power'
 import { uid } from '../domain/model'
 import { LIMITS } from '../domain/limits'
 const arr=(v:any):any[]=>v==null?[]:Array.isArray(v)?v:[v]
@@ -12,6 +13,37 @@ function timestamp(v:any):string|undefined {
   const n=Date.parse(v);return Number.isNaN(n)?undefined:new Date(n).toISOString()
 }
 function zone(v:any):string|undefined {return typeof v==='string'?v.match(/(Z|[+-]\d\d:\d\d)$/i)?.[1]:undefined}
+function fitTiming(start:string,laps:any[],events:any[]):FitTiming|undefined {
+  if(!laps.length||laps.length>1500||events.length>3000)return
+  const origin=Date.parse(start)
+  const second=(v:unknown)=>{
+    const time=timestamp(v)
+    if(time==null)return undefined
+    const offset=(Date.parse(time)-origin)/1000
+    return offset>=0?offset:undefined
+  }
+  const lapTimes:FitTiming['laps']=[]
+  for(const lap of laps){
+    const from=second(lap.startTime),to=second(lap.timestamp)
+    if(from==null||to==null||to<=from)return
+    const index=num(lap.wktStepIndex),timerSeconds=num(lap.totalTimerTime)
+    lapTimes.push({start:from,end:to,stepIndex:index!=null&&Number.isInteger(index)&&index>=0?index:undefined,
+      timerSeconds:timerSeconds!=null&&timerSeconds>=0?timerSeconds:undefined})
+  }
+  const pauses:FitTiming['pauses']=[]
+  let stopped:number|undefined
+  for(const event of events){
+    if(event.event!=='timer')continue
+    const at=second(event.timestamp)
+    if(at==null)continue
+    if(['stop','stopAll','stopDisable','stopDisableAll'].includes(event.eventType))stopped??=at
+    if(event.eventType==='start'&&stopped!=null){
+      if(at>stopped)pauses.push({start:stopped,end:at})
+      stopped=undefined
+    }
+  }
+  return {laps:lapTimes.sort((a,b)=>a.start-b.start),pauses:pauses.sort((a,b)=>a.start-b.start)}
+}
 function deep(v:any,key:string):any {
   if(!v||typeof v!=='object')return undefined
   if(v[key]!=null)return v[key]
@@ -37,6 +69,7 @@ export async function parseActivity(name:string,bytes:Uint8Array):Promise<Activi
   let samples:Sample[]=[],source=/mywhoosh/i.test(name)?'MyWhoosh':/strava/i.test(name)?'Strava':'Device',sourceId:string|undefined
   let avgPower:number|undefined,avgHr:number|undefined,avgCad:number|undefined
   let workoutName:string|undefined,tss:number|undefined
+  let timing:FitTiming|undefined
   const nameValue=(v:unknown)=>typeof v==='string'&&v.trim()?v.trim().slice(0,200):undefined
   const stress=(v:unknown)=>{const n=num(v);return n!=null&&n>=0?n:undefined}
   const identifySource=(v:unknown)=>{
@@ -49,7 +82,8 @@ export async function parseActivity(name:string,bytes:Uint8Array):Promise<Activi
     if(!decoder.isFIT()||!decoder.checkIntegrity())throw new Error('Invalid FIT header or checksum.')
     const {messages,errors}=decoder.read()
     if(errors.length)throw new Error('FIT file could not be decoded.')
-    const session=messages.sessionMesgs?.[0] as any
+    const sessions=messages.sessionMesgs??[]
+    const session=sessions[0]
     const fileId=messages.fileIdMesgs?.[0] as any
     if(source==='Device')identifySource(fileId?.productName)
     workoutName=nameValue((messages.workoutMesgs?.[0] as any)?.wktName)
@@ -57,10 +91,11 @@ export async function parseActivity(name:string,bytes:Uint8Array):Promise<Activi
     const records=(messages.recordMesgs??[]) as any[]
     if(!session&&!records.length)throw new Error('No activity records found.')
     start=timestamp(session?.startTime)??timestamp(records[0]?.timestamp)
-    sport=String(session?.sport??'unknown')
+    sport=sessions.length>1?'multisport':String(session?.sport??'unknown')
     elapsed=num(session?.totalElapsedTime);moving=num(session?.totalTimerTime);distance=num(session?.totalDistance)
     elevation=num(session?.totalAscent);avgPower=num(session?.avgPower);avgHr=num(session?.avgHeartRate);avgCad=num(session?.avgCadence)
     samples=records.flatMap(r=>{const time=timestamp(r.timestamp);return time?[{time,watts:num(r.power),heartRate:num(r.heartRate),cadence:num(r.cadence),altitude:num(r.enhancedAltitude??r.altitude),distance:num(r.distance)}]:[]})
+    if(start&&sessions.length===1)timing=fitTiming(start,messages.lapMesgs??[],messages.eventMesgs??[])
   } else if(ext==='tcx'||ext==='gpx'){
     const xml=new TextDecoder().decode(bytes)
     if(/<!DOCTYPE|<!ENTITY/i.test(xml)||XMLValidator.validate(xml)!==true)throw new Error('Invalid or unsafe XML.')
@@ -110,7 +145,7 @@ export async function parseActivity(name:string,bytes:Uint8Array):Promise<Activi
   if(elapsed==null&&samples.length>1)elapsed=(Date.parse(samples.at(-1)!.time)-Date.parse(samples[0].time))/1000
   avgPower??=mean(samples.map(s=>s.watts));avgHr??=mean(samples.map(s=>s.heartRate));avgCad??=mean(samples.map(s=>s.cadence))
   if(source==='Strava')sourceId=name.split('/').at(-1)?.match(/^(\d+)(?:[_.-]|$)/)?.[1]
-  return {id:uid(),fingerprint:await fingerprint(bytes),source,sourceId,sport,name:workoutName,tss,start,sourceTimezone,elapsed,moving,distance,elevation,
+  return {id:uid(),fingerprint:await fingerprint(bytes),source,sourceId,sport,name:workoutName,tss,start,sourceTimezone,elapsed,moving,distance,elevation,fitTiming:timing,
     averagePower:avgPower,averageHeartRate:avgHr,averageCadence:avgCad,samples,permissions:'local-only',filename:name}
 }
 export function unpack(name:string,bytes:Uint8Array):{name:string;bytes?:Uint8Array;error?:string}[]{

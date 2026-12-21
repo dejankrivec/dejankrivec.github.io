@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
 import { ChevronLeft, ChevronRight, CalendarDays, Flag } from 'lucide-react'
 import { addDays, dayOfWeek, localDate, weekOf, type Activity, type Session, type Workspace } from '../domain/model'
-import { activityDate, activityName, activitySeconds, activitySource, calendarActivities } from '../domain/activity-calendar'
+import { activityDate, activityName, activitySeconds, activitySource, calendarActivities, canCompleteRide, canLinkRide } from '../domain/activity-calendar'
 import { DAYS, duration, formatDate, KindIcon, Pill } from './ui'
 import { useCloudQuery } from './useCloudQuery'
 import { workoutTargets } from '../domain/structured-planning'
+import { IntervalPower } from './IntervalPower'
 export function SourceFlag({activity}:{activity:Activity}){
   const source=activitySource(activity)
   return source?<span className={'source-flag '+source.toLowerCase()}><Flag size={12} aria-hidden="true"/>{source}</span>:null
@@ -51,14 +52,19 @@ export function Calendar({state,onSession,onActivity,loadRange,queryVersion=stat
     <div className="calendar-legend"><span><i className="legend cycling"/> Cycling</span><span><i className="legend strength"/> Strength</span><span><i className="legend recovery"/> Recovery</span></div>
   </section>
 }
-export function SessionDetails({session,state,activityOptions,optionPage=1,optionTotal=0,onOptionPage,onClose,onMove,onStatus,onNote,onAnalyze,onLink,onImport,onUndo,draft}:{session:Session;state:Workspace;onClose:()=>void;
+export function SessionDetails({session,state,activityOptions,optionPage=1,optionTotal=0,onOptionPage,onClose,onMove,onStatus,onNote,onAnalyze,onLink,onImport,onUndo,onStrength,onAnalyzePower,draft}:{session:Session;state:Workspace;onClose:()=>void;
   activityOptions?:Activity[];optionPage?:number;optionTotal?:number;onOptionPage?:(page:number)=>void;
   onMove:(date:string)=>Promise<void>;onStatus:(status:Session['status'])=>Promise<void>;onNote:(text:string,expected:string)=>Promise<void>;onAnalyze:()=>Promise<void>;onLink:(id:string,activity?:Activity)=>Promise<void>;onUndo:()=>Promise<void>;
   onImport:()=>void;
+  onStrength?:(completed:boolean)=>Promise<void>;
+  onAnalyzePower?:()=>Promise<void>;
   draft?:{load:()=>Promise<string|null>;save:(text:string)=>Promise<unknown>;clear:()=>Promise<unknown>}}){
   const [date,setDate]=useState(session.date),[note,setNote]=useState(state.notes.find(n=>n.sessionId===session.id)?.text??''),[link,setLink]=useState(session.activityId??''),[error,setError]=useState('')
   const [noteStatus,setNoteStatus]=useState('Saved to account')
   const [chosen,setChosen]=useState<Activity|undefined>()
+  const [working,setWorking]=useState(false)
+  const today=localDate(state.profile.timezone), canUpload=canCompleteRide(session,today)
+  const linkedRide=state.activities.find(a=>a.id===session.activityId)
   const options=[...new Map([...state.activities,...activityOptions??[],...chosen?[chosen]:[]].map(a=>[a.id,a])).values()]
   const base=useRef(note),current=useRef(note),timer=useRef<ReturnType<typeof setTimeout>|null>(null),saving=useRef<Promise<void>|null>(null)
   useEffect(()=>{
@@ -84,16 +90,33 @@ export function SessionDetails({session,state,activityOptions,optionPage=1,optio
     finally{saving.current=null}
   }
   const run=async(f:()=>Promise<void>)=>{try{setError('');await f()}catch(e){setError(e instanceof Error?e.message:String(e))}}
+  const saveThen=async(f:()=>Promise<void>|void)=>{
+    setWorking(true)
+    try{await save();await f()}finally{setWorking(false)}
+  }
   return <div className="form-stack">
     <div className="detail-meta"><Pill tone={session.kind}><KindIcon kind={session.kind}/> {session.kind}</Pill><Pill>{session.status}</Pill><Pill>{formatDate(session.date,{weekday:'long',month:'short',day:'numeric'})}</Pill></div>
     <p>{session.purpose}</p>{session.instructions&&<p>{session.instructions}</p>}<div className="detail-grid">{[['Duration',duration(session.minutes)],['Intensity',session.intensity],['Warm-up',session.warmup+' min'],['Main work',session.main+' min'],['Recovery',session.recovery+' min'],['Cool-down',session.cooldown+' min']].map(([a,b])=><div key={a}><small>{a}</small><strong>{b}</strong></div>)}</div>
     {session.workout&&<div className="inset"><strong>Workout steps</strong><ol>{workoutTargets(session.workout,session.ftp).map((target,index)=><li key={index}>{target}</li>)}</ol></div>}
     {session.status==='planned'&&<form className="inline-form" onSubmit={e=>{e.preventDefault();run(()=>onMove(date))}}><label>Move to date<input type="date" min={localDate(state.profile.timezone)} value={date} onChange={e=>setDate(e.target.value)} required/></label><button className="secondary">Preview move</button></form>}
-    <label>Session status<select value={session.status} onChange={e=>run(()=>onStatus(e.target.value as Session['status']))}>{['planned','completed','skipped','canceled'].map(s=><option key={s}>{s}</option>)}</select></label>
-    {session.status==='planned'&&!session.activityId&&<button className="secondary fit" onClick={onImport}>Import completed activity</button>}
-    <label>Link an imported activity<select value={link} onChange={e=>{setLink(e.target.value);setChosen(options.find(a=>a.id===e.target.value))}}><option value="">None</option>{options.filter(a=>a.id===session.activityId||!state.sessions.some(s=>s.activityId===a.id)).map(a=><option value={a.id} key={a.id}>{activityName(a)} · {activityDate(a,state.profile.timezone)}</option>)}</select></label>
-    {optionTotal>20&&onOptionPage&&<div className="button-row"><button className="small-btn" disabled={optionPage===1} onClick={()=>onOptionPage(optionPage-1)}>Previous activities</button><small>Page {optionPage}</small><button className="small-btn" disabled={optionPage*20>=optionTotal} onClick={()=>onOptionPage(optionPage+1)}>Next activities</button></div>}
-    {link!==(session.activityId??'')&&<button className="secondary fit" onClick={()=>run(()=>onLink(link,chosen))}>{link?'Confirm link':'Confirm unlink'}</button>}
+    {session.kind==='strength'&&session.date<=today&&session.status!=='canceled'&&onStrength&&
+      <button className="secondary fit" disabled={working} onClick={()=>run(()=>saveThen(()=>onStrength(session.status!=='completed')))}>{session.status==='completed'?'Mark incomplete':'Mark complete'}</button>}
+    {session.kind!=='strength'&&!session.activityId&&<label>Session status<select value={session.status} onChange={e=>run(()=>onStatus(e.target.value as Session['status']))}>{['planned','completed','skipped','canceled'].map(s=><option key={s} disabled={s==='completed'&&session.date>today}>{s}</option>)}</select></label>}
+    {canUpload&&<>
+      <button className="secondary fit" disabled={working} onClick={()=>run(()=>saveThen(onImport))}>Import completed ride</button>
+      <label>Link an imported ride<select value={link} onChange={e=>{setLink(e.target.value);setChosen(options.find(a=>a.id===e.target.value))}}><option value="">Select a ride</option>{options.filter(a=>canLinkRide(a)&&activityDate(a,state.profile.timezone)<=today&&!state.sessions.some(s=>s.activityId===a.id&&s.status!=='canceled')).map(a=><option value={a.id} key={a.id}>{activityName(a)} · {activityDate(a,state.profile.timezone)}</option>)}</select></label>
+      {optionTotal>20&&onOptionPage&&<div className="button-row"><button className="small-btn" disabled={optionPage===1} onClick={()=>onOptionPage(optionPage-1)}>Previous activities</button><small>Page {optionPage}</small><button className="small-btn" disabled={optionPage*20>=optionTotal} onClick={()=>onOptionPage(optionPage+1)}>Next activities</button></div>}
+      {link&&chosen&&<button className="secondary fit" disabled={working} onClick={()=>run(()=>saveThen(()=>onLink(link,chosen)))}>Review ride link</button>}
+    </>}
+    {session.kind==='cycling'&&session.activityId&&<>
+      {linkedRide&&<div className="inset"><strong>{activityName(linkedRide)}</strong><p>{activityDate(linkedRide,state.profile.timezone)}</p><ActivityMetrics activity={linkedRide}/></div>}
+      {session.actualRpe!=null&&<p>Reported effort {session.actualRpe}/10</p>}
+      {session.modified&&!session.powerAnalysis&&<p>Modified by rider</p>}
+      {session.powerAnalysis?.activityId===session.activityId&&<IntervalPower analysis={session.powerAnalysis} modified={session.modified}/>}
+      {session.workout&&onAnalyzePower&&(!session.powerAnalysis||session.powerAnalysis.reason==='no-laps'&&!!linkedRide?.fitTiming?.laps.length)&&
+        <button className="secondary fit" disabled={working} onClick={()=>run(()=>saveThen(onAnalyzePower))}>Analyze interval power</button>}
+      <button className="secondary fit" disabled={working} onClick={()=>run(async()=>{await saveThen(()=>onLink(''));setLink('');setChosen(undefined)})}>Unlink ride</button>
+    </>}
     <label>Training note<textarea rows={4} value={note} maxLength={5000} onChange={e=>{
       const text=e.target.value;current.current=text;setNote(text);setNoteStatus('Saving draft…')
       void run(async()=>{await draft?.save(text);if(current.current===text)setNoteStatus('Draft on this device')})

@@ -1,7 +1,11 @@
-import { localDate, uid, type Activity, type AiProvider, type Profile, type ProfileId, type Repository, type Workspace, type Proposal, type AiRequest } from '../domain/model'
+import { localDate, uid, type Activity, type Sample, type AiProvider, type Profile, type ProfileId, type Repository, type Workspace, type Proposal, type AiRequest } from '../domain/model'
 import { acceptPlan, buildPlan, recordChange, replacementScope, retainedSessions, validateStart } from '../domain/planning'
 import { buildStructuredPlan, structuredPlanEnd, validateStructuredInput, type StructuredPlanInput } from '../domain/structured-planning'
 import { acceptAdaptation, analyzeNote, buildAdaptation, generatePlan, generateStructuredPlan, saveNote } from './training'
+import { activityDate, completeStrength, linkWorkout, requireRideLink } from '../domain/activity-calendar'
+import { analyzeIntervalPower } from '../domain/interval-power'
+
+export interface RideCompletionInput { note?:string; actualRpe?:number; modified?:boolean; confirmDifferentDate?:boolean }
 
 export type Exclusive = <T>(name:string,work:()=>Promise<T>)=>Promise<T>
 export class WorkspaceService {
@@ -90,6 +94,52 @@ export class WorkspaceService {
       const r=saveNote(s,sessionId,text);id=r.note.id;return r.state
     })
     return id
+  }
+  async strength(sessionId:string,completed:boolean){
+    return this.update(s=>completeStrength(s,sessionId,completed))
+  }
+  async completeRide(sessionId:string,activityId:string,input:RideCompletionInput,loadSamples:(id:string)=>Promise<Sample[]>){
+    const snapshot=this.state
+    const {session,activity}=requireRideLink(snapshot,sessionId,activityId)
+    if(session.activityId)throw new Error('This workout already has a linked ride.')
+    if(activityDate(activity,snapshot.profile.timezone)!==session.date&&!input.confirmDifferentDate){
+      throw new Error('Confirm that you completed this workout on a different day.')
+    }
+    if(input.actualRpe!=null&&(!Number.isInteger(input.actualRpe)||input.actualRpe<1||input.actualRpe>10))throw new Error('Enter perceived effort from 1 to 10.')
+    const samples=session.workout&&session.ftp&&activity.fitTiming?.laps.length?
+      await loadSamples(activityId).catch(()=>null):[]
+    const powerAnalysis=session.workout&&samples?analyzeIntervalPower(session,activity,samples):undefined
+    return this.update(s=>{
+      if(s.calendarVersion!==snapshot.calendarVersion)throw new Error('The calendar changed. Reopen the workout before saving.')
+      const {activity:latest}=requireRideLink(s,sessionId,activityId)
+      if(latest.fingerprint!==activity.fingerprint||JSON.stringify(latest.fitTiming)!==JSON.stringify(activity.fitTiming)){
+        throw new Error('The imported ride changed. Review it again before saving.')
+      }
+      const linked=linkWorkout(s,sessionId,activityId,new Date(),{actualRpe:input.actualRpe,modified:input.modified,powerAnalysis})
+      const note=input.note?.trim()
+      if(!note)return linked
+      const existing=s.notes.find(n=>n.sessionId===sessionId)?.text
+      const combined=existing?.trim()?[existing,note].join('\n\n'):note
+      if(combined.length>5000)throw new Error('The combined training note exceeds 5,000 characters. Shorten it before saving.')
+      return saveNote(linked,sessionId,combined).state
+    })
+  }
+  async refreshRideAnalysis(sessionId:string,loadSamples:(id:string)=>Promise<Sample[]>){
+    const snapshot=this.state,session=snapshot.sessions.find(s=>s.id===sessionId)
+    if(session?.kind!=='cycling'||session.status!=='completed'||!session.activityId||!session.workout){
+      throw new Error('Link a ride to a structured cycling workout first.')
+    }
+    const {activity}=requireRideLink(snapshot,sessionId,session.activityId)
+    const samples=session.ftp&&activity.fitTiming?.laps.length?await loadSamples(activity.id):[]
+    const powerAnalysis=analyzeIntervalPower(session,activity,samples)
+    return this.update(s=>{
+      if(s.calendarVersion!==snapshot.calendarVersion)throw new Error('The workout changed. Reopen it before analyzing.')
+      const {activity:latest}=requireRideLink(s,sessionId,activity.id)
+      if(latest.fingerprint!==activity.fingerprint||JSON.stringify(latest.fitTiming)!==JSON.stringify(activity.fitTiming)){
+        throw new Error('The imported ride changed. Reopen it before analyzing.')
+      }
+      return recordChange(s,s.sessions.map(item=>item.id===sessionId?{...item,powerAnalysis}:item),'Ride interval analysis updated')
+    })
   }
   async suggestion(key:string,noteId:string,challenge='',previousId?:string){
     const snapshot=this.state,note=snapshot.notes.find(n=>n.id===noteId)
