@@ -1,0 +1,391 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Activity as ActivityIcon, ArrowDownToLine, ArrowRight, BarChart3, Bike, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, Database, FileUp, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, Plus, Settings2, ShieldCheck, Sparkles, Target, Timer, Upload, UserRound, Users, X } from 'lucide-react'
+import { PROFILE_IDS, addDays, localDate, profileErrors, uid, weekOf, type ProfileId, type Proposal, type Session, type Workspace } from '../domain/model'
+import { acceptPlan, ftpAssessment, recordChange, replacementScope, reschedule, undoChange, validateStart } from '../domain/planning'
+import { IndexedRepository, withBrowserLock } from '../infrastructure/storage'
+import { OpenRouterProvider } from '../infrastructure/openrouter'
+import { exportBackup, validateBackup } from '../infrastructure/backup'
+import { WorkspaceService } from '../application/workspace'
+import { addImported, newImport, processFile, recoverJobs } from '../application/imports'
+import { supabase } from '../infrastructure/auth'
+import type { User } from '@supabase/supabase-js'
+import { BrandMark, Dialog, duration, Empty, formatDate, HeroArt, KindIcon, Notice, Pill } from './ui'
+import { ProfileForm } from './ProfileForm'
+import { Calendar, SessionDetails } from './Calendar'
+
+type Page='Dashboard'|'Calendar'|'Activities'|'Profile'|'Settings'
+type Modal='ai'|'import'|'plan'|'proposal'|'session'|'move'|'ftp'|'restore'|'delete'|'analyze'|null
+const nav=[{name:'Dashboard',icon:LayoutDashboard},{name:'Calendar',icon:CalendarDays},{name:'Activities',icon:ActivityIcon},{name:'Profile',icon:UserRound},{name:'Settings',icon:Settings2}] as const
+const repo=new IndexedRepository(), ai=new OpenRouterProvider()
+const errorText=(e:unknown)=>e instanceof Error?e.message:String(e)
+function download(name:string,text:string){
+  const url=URL.createObjectURL(new Blob([text],{type:'application/json'}))
+  const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+export function App(){
+  const [user,setUser]=useState<User|null>(null),[loading,setLoading]=useState(true),[key,setKey]=useState('')
+  useEffect(()=>{
+    if(!supabase){setLoading(false);return}
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>{
+      setUser(current=>{if(current?.id!==session?.user?.id)setKey('');return session?.user??null})
+      setLoading(false)
+    })
+    return()=>subscription.unsubscribe()
+  },[])
+  const signout=()=>{setKey('');setUser(null);void supabase?.auth.signOut()}
+  if(loading)return <Shell page="Welcome"><Notice>Checking your session…</Notice></Shell>
+  return user?<WorkspaceApp key={user.id} id={user.id} email={user.email??''} apiKey={key} setKey={setKey} onSignout={signout}/>:<Entry/>
+}
+function Shell({children,page,onNavigate,onSignout,id,ready=false}:{children:ReactNode;page:Page|'Welcome';onNavigate?:(p:Page)=>void;onSignout?:()=>void;id?:ProfileId;ready?:boolean}){
+  const [menu,setMenu]=useState(false)
+  const navigate=(p:Page)=>{onNavigate?.(p);setMenu(false)}
+  return <div className="app-shell">
+    <aside className={'sidebar '+(menu?'open':'')}>
+      <div className="brand"><BrandMark/><div><strong>VeloFlow</strong><small>Training workspace</small></div><button className="icon-btn mobile-close" onClick={()=>setMenu(false)} aria-label="Close navigation"><X size={20}/></button></div>
+      <div className="nav-label">WORKSPACE</div>
+      <nav aria-label="Main navigation">{nav.map(({name,icon:Icon})=><button key={name} disabled={!ready} className={page===name?'nav-item active':'nav-item'} onClick={()=>navigate(name)}><Icon size={20}/><span>{name}</span>{page===name&&<span className="nav-indicator"/>}</button>)}</nav>
+      <div className="sidebar-bottom">
+        <div className="local-card"><ShieldCheck size={19}/><div><strong>Local workspace</strong><small>Stored on this device</small></div></div>
+        {id&&<button className="switch" onClick={onSignout}><Users size={17}/> Sign out</button>}
+      </div>
+    </aside>
+    {menu&&<button aria-label="Close navigation" className="scrim" onClick={()=>setMenu(false)}/>}
+    <div className="main-wrap">
+      <header className="topbar"><div className="breadcrumb"><button className="icon-btn menu-btn" aria-label="Open navigation" onClick={()=>setMenu(true)}><Menu size={21}/></button><span>Workspace</span><span className="crumb-slash">/</span><strong>{page}</strong></div>
+        <div className="top-right"><span className="local-indicator"><span/> Local mode</span>{id?<button className="account-btn" onClick={onSignout} title="Sign out"><span className="avatar">{id[0].toUpperCase()}</span><span className="account-name">{id.split('@')[0]}</span><ChevronDown size={16}/></button>:<span className="account-btn static"><span className="avatar"><UserRound size={17}/></span> Guest</span>}</div>
+      </header>
+      <main className="main-content">{children}</main>
+    </div>
+  </div>
+}
+function Entry(){
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const submit=async(e:React.FormEvent)=>{
+    e.preventDefault()
+    if(!supabase){setError('Sign-in is not configured. See the setup instructions.');return}
+    setBusy(true);setError('')
+    try{const {error}=await supabase.auth.signInWithPassword({email:email.trim(),password});if(error)throw error;setPassword('')}
+    catch(e){setError(errorText(e))}
+    finally{setBusy(false)}
+  }
+  return <Shell page="Welcome">
+    <section className="hero entry-hero"><HeroArt/><div className="hero-content"><div className="eyebrow"><Bike size={15}/> CYCLING TRAINING</div>
+      <h1>Ride with a plan.</h1><p>Your training, organized in one workspace.</p></div></section>
+    <div className="entry-section"><div className="page-heading"><div className="overline">WELCOME BACK</div><h2>Sign in</h2><p>Enter your email and password to continue.</p></div>
+      <form className="panel form-stack login-form" onSubmit={submit}>
+        <label>Email<input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
+        <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>
+        {error&&<Notice kind="error">{error}</Notice>}
+        {!supabase&&<Notice kind="error">Sign-in is not configured. Set up Supabase using the project instructions.</Notice>}
+        <button className="primary fit" disabled={busy||!supabase}>{busy?'Signing in…':'Sign in'}</button>
+      </form>
+    </div>
+    <div className="privacy-note"><ShieldCheck size={22}/><div><strong>Training data stays on this device</strong><p>Your account signs you in. Activities and plans are stored in this browser, so export backups regularly.</p></div></div>
+  </Shell>
+}
+function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:string;apiKey:string;setKey:(s:string)=>void;onSignout:()=>void}){
+  const [state,setState]=useState<Workspace|null>(null),[page,setPage]=useState<Page>('Dashboard'),[modal,setModal]=useState<Modal>(null)
+  const [error,setError]=useState(''),[toast,setToast]=useState(''),[busy,setBusy]=useState(false)
+  const [importSource,setImportSource]=useState('Device'),[sessionId,setSessionId]=useState(''),[proposalId,setProposalId]=useState(''),[moveDate,setMoveDate]=useState(''),[moveVersion,setMoveVersion]=useState(0),[movePreview,setMovePreview]=useState<ReturnType<typeof reschedule>|null>(null)
+  const [backup,setBackup]=useState<Workspace|null>(null),[analysisNote,setAnalysisNote]=useState(''),[challenge,setChallenge]=useState('')
+  const assessment=useMemo(()=>state?ftpAssessment(state):null,[state?.activities])
+  const serviceRef=useRef<WorkspaceService|null>(null),alive=useRef(true),running=useRef(false)
+  if(!serviceRef.current)serviceRef.current=new WorkspaceService(repo,ai,id,s=>{if(alive.current)setState(s)},withBrowserLock)
+  const service=serviceRef.current
+  useEffect(()=>{
+    alive.current=true
+    service.open().then(async s=>{
+      const locks=typeof navigator!=='undefined'&&navigator.locks?await navigator.locks.query():null
+      const importing=locks?.held?.some(l=>l.name==='veloflow-import-'+id)
+      const requesting=locks?.held?.some(l=>l.name==='veloflow-ai-'+id)
+      const interruptedImport=!importing&&s.imports.some(j=>j.state==='processing'||j.state==='queued')
+      const interruptedRequest=!requesting&&s.requests.some(r=>r.state==='processing')
+      if(interruptedImport||interruptedRequest)await service.update(current=>({
+        ...current,
+        imports:interruptedImport?current.imports.map(j=>j.state==='processing'||j.state==='queued'?{...j,state:'interrupted'}:j):current.imports,
+        requests:interruptedRequest?current.requests.map(r=>r.state==='processing'?{...r,state:'unknown'}:r):current.requests
+      }))
+    }).catch(e=>setError(errorText(e)))
+    return()=>{alive.current=false}
+  },[service,id])
+  useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(''),4500);return()=>clearTimeout(t)},[toast])
+  const run=async(f:()=>Promise<unknown>,message='')=>{setError('');try{await f();if(message)setToast(message)}catch(e){setError(errorText(e))}}
+  const navigate=(p:Page)=>{setPage(p);setModal(null);setError('');window.scrollTo(0,0)}
+  const close=()=>{setModal(null);setError('');setChallenge('')}
+  const open=(m:Modal)=>{setError('');setModal(m)}
+  const complete=state?profileErrors(state.profile).length===0&&state.profile.preferences.reviewed:false
+  const requireProfile=(m:Modal)=>{if(!complete){navigate('Profile');setToast('Complete your profile before importing or creating training.')}else open(m)}
+  const selectSession=(s:Session)=>{setSessionId(s.id);open('session')}
+  const selected=state?.sessions.find(s=>s.id===sessionId)
+  const proposal=state?.proposals.find(p=>p.id===proposalId)
+  const showProposal=(p:Proposal)=>{setProposalId(p.id);open('proposal')}
+  const startImport=async(files:File[],resumeId?:string)=>{
+    if(!state||!complete)throw new Error('Complete your profile first.')
+    if(running.current)throw new Error('An import is already running.')
+    const job=resumeId?state.imports.find(j=>j.id===resumeId):newImport(files,importSource)
+    if(!job)throw new Error('Import not found.')
+    const execute=async()=>{
+      running.current=true
+      try{
+        if(!resumeId){
+          if(state.imports.filter(j=>['queued','processing','interrupted'].includes(j.state)).length>=3)throw new Error('Finish or discard an interrupted import first.')
+          await service.update(s=>({...s,imports:[...s.imports,job]}))
+          for(let i=0;i<files.length;i++)await repo.putFile(id,job.id,i,files[i],files[i].name)
+        }else if(files.length){
+          if(files.length!==job.total||job.manifest?.some((f,i)=>f.name!==files[i]?.name||f.size!==files[i]?.size))throw new Error('Select the original files in their original order.')
+          for(let i=0;i<files.length;i++)await repo.putFile(id,job.id,i,files[i],files[i].name)
+        }
+        const stored=await repo.files(id,job.id)
+        if(stored.length!==job.total)throw new Error('Original files are missing. Select the original batch to resume.')
+        await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,state:'processing'}:j)}))
+        for(const item of stored.sort((a,b)=>a.index-b.index)){
+          if(!alive.current)throw new Error('Import interrupted.')
+          if(job.doneIndexes?.includes(item.index))continue
+          await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,files:j.files.filter(f=>f.batchIndex!==item.index)}:j)}))
+          try{
+            await processFile(item.file,item.name,job.source??'Device',async m=>{
+              await service.update(s=>{
+                const result=m.type==='activity'?addImported(s,m.activity):{state:s,result:{name:m.name,status:m.status,message:m.message}}
+                return {...result.state,imports:result.state.imports.map(j=>j.id===job.id?{...j,files:[...j.files,{...result.result,batchIndex:item.index}]}:j)}
+              })
+            })
+          }catch(e){
+            if(!alive.current)throw e
+            await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,files:[...j.files,{name:item.name,status:'failed',message:errorText(e),batchIndex:item.index}]}:j)}))
+          }
+          await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,doneIndexes:[...j.doneIndexes??[],item.index]}:j)}))
+        }
+        await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,state:!j.files.some(f=>['imported','duplicate','possible duplicate'].includes(f.status))?'failed':j.files.some(f=>f.status!=='imported'&&f.status!=='duplicate')?'partially completed':'completed'}:j)}))
+        await repo.clearFiles(id,job.id)
+        if(alive.current)setToast('Import finished. Review the results.')
+      }catch(e){
+        await service.update(s=>({...s,imports:s.imports.map(j=>j.id===job.id?{...j,state:'interrupted'}:j)})).catch(()=>{})
+        throw e
+      }finally{running.current=false}
+    }
+    if(navigator.locks)await navigator.locks.request('veloflow-import-'+id,{ifAvailable:true},async lock=>{if(!lock)throw new Error('An import is running in another tab.');await execute()})
+    else await execute()
+  }
+  if(!state)return <Shell page="Dashboard"><Notice kind={error?'error':'info'}>{error||'Loading your local workspace…'}</Notice>{error&&<button onClick={onSignout}>Return to sign in</button>}</Shell>
+  const today=localDate(state.profile.timezone),week=weekOf(today,state.profile.weekStart),end=addDays(week,7)
+  const weekly=state.sessions.filter(s=>s.date>=week&&s.date<end)
+  const planned=weekly.filter(s=>s.status==='planned'&&s.date>=today).reduce((n,s)=>n+s.minutes,0)
+  const linked=new Set(state.sessions.filter(s=>s.activityId).map(s=>s.activityId))
+  const completed=weekly.filter(s=>s.status==='completed'&&!s.activityId).reduce((n,s)=>n+s.minutes,0)+state.activities.filter(a=>{
+    const d=localDate(state.profile.timezone,new Date(a.start));return d>=week&&d<end
+  }).reduce((n,a)=>n+(a.moving??a.elapsed??0)/60,0)
+  const recent=[...state.activities].sort((a,b)=>b.start.localeCompare(a.start))
+  const lastImport=[...state.imports].sort((a,b)=>b.created.localeCompare(a.created))[0]
+  const upcoming=state.sessions.filter(s=>s.status==='planned'&&s.date>=today).sort((a,b)=>a.date.localeCompare(b.date))
+  const displayName=email.split('@')[0]||'rider'
+  const saveProfile=async(p:Workspace['profile'])=>{
+    await service.update(s=>({...s,profile:p,calendarVersion:s.calendarVersion+1,ftpHistory:s.profile.ftp==null&&p.ftp!=null?[...s.ftpHistory,{watts:p.ftp,date:localDate(p.timezone)}]:s.ftpHistory}))
+    setToast('Profile saved.');setPage('Dashboard')
+  }
+  const statusChange=async(status:Session['status'])=>{
+    await service.update(s=>recordChange(s,s.sessions.map(x=>x.id===sessionId?{...x,status}:x),'Session status changed'))
+  }
+  const linkActivity=async(activityId:string)=>{
+    await service.update(s=>{
+      if(activityId&&s.sessions.some(x=>x.id!==sessionId&&x.activityId===activityId))throw new Error('This activity is already linked to another session.')
+      return recordChange(s,s.sessions.map(x=>x.id===sessionId?{...x,activityId:activityId||undefined,status:activityId?'completed':x.status}:x),'Activity link changed')
+    })
+  }
+  const undo=async()=>{await service.update(s=>{const c=[...s.changes].reverse().find(x=>!x.undone);if(!c)throw new Error('No changes to undo.');return undoChange(s,c.id)});setToast('Calendar change undone.')}
+  const analyze=()=>{const n=state.notes.find(n=>n.sessionId===sessionId);if(!n)throw new Error('Save the note first.');setAnalysisNote(n.id);open('analyze')}
+  return <Shell page={page} onNavigate={navigate} onSignout={onSignout} id={email} ready>
+    {error&&!modal&&<Notice kind="error">{error} <button className="text-btn" onClick={()=>run(()=>service.reload())}>Reload workspace</button></Notice>}
+    {toast&&<div className="toast" role="status"><CheckCircle2 size={17}/>{toast}</div>}
+    {page==='Dashboard'&&<>
+      <section className="hero dashboard-hero"><HeroArt/><div className="hero-content"><div className="eyebrow"><Bike size={15}/> TRAINING DASHBOARD</div>
+        <h1>Welcome back, {displayName}.</h1><p>Here’s your training overview for {formatDate(today,{weekday:'long',month:'long',day:'numeric'})}.</p>
+        <div className="hero-actions"><button className="primary" onClick={()=>requireProfile('plan')}><Plus size={18}/> Create training plan</button><button className="hero-secondary" onClick={()=>requireProfile('import')}><Upload size={17}/> Import activities</button></div>
+      </div></section>
+      {!complete&&<div className="onboard-banner"><div className="banner-icon"><ClipboardList size={22}/></div><div><strong>Complete your training profile</strong><p>Add your goals and availability to unlock imports and training plans.</p></div><button className="primary" onClick={()=>navigate('Profile')}>Complete profile <ArrowRight size={16}/></button></div>}
+      <div className="stats-grid">
+        <Stat icon={<Gauge/>} label="Current FTP" value={state.profile.ftp?state.profile.ftp+' W':'Not set'} detail={assessment?'Estimate available':'No pending estimate'} action={()=>open('ftp')}/>
+        <Stat icon={<Timer/>} label="Weekly training" value={duration(completed)} detail={duration(planned)+' planned remaining'}/>
+        <Stat icon={<Target/>} label="Training goal" value={state.profile.goal||'Not set'} detail={complete?'Profile complete':'Profile needs setup'} action={()=>navigate('Profile')}/>
+        <Stat icon={<KeyRound/>} label="AI credential" value={apiKey?'Connected':'Not configured'} detail={apiKey?'Validated this session':'Required for plan generation'} action={()=>open('ai')}/>
+      </div>
+      <div className="section-row"><div><div className="overline">YOUR SCHEDULE</div><h2>Training overview</h2></div><button className="secondary" onClick={()=>requireProfile('import')}><FileUp size={17}/> Import files</button></div>
+      <Calendar state={state} onSession={selectSession} compact/>
+      {state.proposals.some(p=>p.state==='pending')&&<section className="panel below"><h2>Pending reviews</h2>{state.proposals.filter(p=>p.state==='pending').map(p=><button className="list-row" key={p.id} onClick={()=>showProposal(p)}><ClipboardList size={18}/><span><strong>{p.kind==='plan'?'Training plan':'Training adaptation'}</strong><small>{new Date(p.created).toLocaleString()}</small></span><ArrowRight size={16}/></button>)}</section>}
+      {state.imports.some(j=>j.state==='processing'||j.state==='queued'||j.state==='interrupted')&&<Notice>Import {state.imports.at(-1)?.state}. <button className="text-btn" onClick={()=>navigate('Activities')}>View import progress</button></Notice>}
+      {state.requests.some(r=>r.state==='unknown')&&<Notice>An earlier AI request has an unknown outcome. Repeating it may incur another charge.</Notice>}
+      <div className="lower-grid">
+        <section className="panel"><div className="panel-title"><h2><CalendarDays size={19}/> Upcoming sessions</h2></div>
+          {upcoming.length?upcoming.slice(0,4).map(s=><button className="list-row" key={s.id} onClick={()=>selectSession(s)}><span className={'kind-box '+s.kind}><KindIcon kind={s.kind}/></span><span><strong>{s.title}</strong><small>{formatDate(s.date)} · {duration(s.minutes)}</small></span><ArrowRight size={16}/></button>):<Empty icon={<CalendarDays size={22}/>} title="No upcoming sessions">Create a training plan when your profile and AI credential are ready.</Empty>}
+        </section>
+        <section className="panel"><div className="panel-title"><h2><ArrowDownToLine size={19}/> Recent imports</h2></div>
+          {lastImport?<><p className="muted">{lastImport.state} · {lastImport.files.length} file results</p><p>Latest activity date {recent[0]?.start.slice(0,10)??'—'}</p><p>Last import time {new Date(lastImport.created).toLocaleString()}</p><button className="secondary" onClick={()=>navigate('Activities')}>View activities</button></>:<Empty icon={<FileUp size={22}/>} title="No activities yet">Import FIT, TCX, GPX or ZIP files from your ride recorder to start tracking.</Empty>}
+        </section>
+      </div>
+    </>}
+    {page==='Calendar'&&<><PageHeading title="Training calendar" description="Browse your sessions and manage your schedule." action={<button className="primary" onClick={()=>requireProfile('plan')}><Plus size={17}/> Create training plan</button>}/><Calendar state={state} onSession={selectSession}/><button className="secondary below" onClick={()=>run(undo,'Calendar change undone.')}>Undo latest change</button>
+      {state.changes.length>0&&<section className="panel below"><h2>Calendar change history</h2>{state.changes.slice().reverse().map(c=><details className="job" key={c.id}><summary>{c.description} · {new Date(c.date).toLocaleString()} {c.undone?'· Undone':''}</summary>
+        <p>Previous sessions</p>{c.before.map(s=><div className="file-result" key={s.id}><span>{s.date} · {s.title}</span><small>{state.notes.find(n=>n.sessionId===s.id)?.text}</small></div>)}
+        <p>Updated sessions</p>{c.after.map(s=><div className="file-result" key={s.id}><span>{s.date} · {s.title}</span></div>)}
+      </details>)}</section>}</>}
+    {page==='Activities'&&<>
+      <PageHeading title="Activities" description="Imported rides and their available measurements." action={<button className="primary" onClick={()=>requireProfile('import')}><Upload size={17}/> Import files</button>}/>
+      <section className="panel"><div className="panel-title"><h2><ActivityIcon size={19}/> Activity history</h2><Pill>{recent.length} activities</Pill></div>
+        {recent.length?recent.map(a=><div className="list-row static-row" key={a.id}><span className="kind-box cycling"><Bike size={18}/></span><span><strong>{a.filename}</strong><small>{new Date(a.start).toLocaleString('en',{timeZone:state.profile.timezone})} · {a.source} · {a.sport}</small></span><span className="row-end">{a.distance!=null?(a.distance/1000).toFixed(1)+' km':'Distance unavailable'} · {a.averagePower!=null?Math.round(a.averagePower)+' W':'No power'}</span></div>):<Empty title="No activities imported">Export a ride from Strava or MyWhoosh, then import the file here.</Empty>}
+      </section>
+      {state.pendingDuplicates.length>0&&<section className="panel below"><h2>Possible duplicates</h2>{state.pendingDuplicates.map(a=><div className="list-row static-row" key={a.id}><span><strong>{a.filename}</strong><small>{a.start}</small></span><button className="secondary" onClick={()=>run(()=>service.update(s=>({...s,activities:[...s.activities,a],pendingDuplicates:s.pendingDuplicates.filter(x=>x.id!==a.id)})),'Activity kept.')}>Keep separately</button><button className="text-btn" onClick={()=>run(()=>service.update(s=>({...s,pendingDuplicates:s.pendingDuplicates.filter(x=>x.id!==a.id)})),'Duplicate discarded.')}>Discard</button></div>)}</section>}
+      <section className="panel below"><h2>Import history</h2>{state.imports.length?state.imports.slice().reverse().map(j=><div className="job" key={j.id}><strong>{new Date(j.created).toLocaleString()} · {j.state}</strong><p>{j.files.length} results · {j.total} uploaded files</p>{j.files.map((f,i)=><div className="file-result" key={i}><span>{f.name}</span><Pill tone={f.status==='imported'?'success':'neutral'}>{f.status}</Pill><small>{f.message}</small></div>)}
+        {j.state==='interrupted'&&<button className="secondary" onClick={()=>run(()=>startImport([],j.id))}>Resume import</button>}
+        {j.state==='interrupted'&&<><label className="file-label">Reselect original batch<input type="file" multiple accept=".fit,.tcx,.gpx,.zip" onChange={e=>{const files=Array.from(e.target.files??[]);run(()=>startImport(files,j.id))}}/></label><button className="text-btn" onClick={()=>run(async()=>{await repo.clearFiles(id,j.id);await service.update(s=>({...s,imports:s.imports.map(x=>x.id===j.id?{...x,state:'failed'}:x)}))},'Import discarded.')}>Discard recovery files</button></>}
+      </div>):<p className="muted">Import results will appear here.</p>}</section>
+    </>}
+    {page==='Profile'&&<><PageHeading title="Training profile" description="Manage your personal details and planning preferences."/><ProfileForm key={state.profile.id} profile={state.profile} onSave={saveProfile}/></>}
+    {page==='Settings'&&<><PageHeading title="Settings" description="Manage credentials and local data."/>
+      <section className="panel"><div className="panel-title"><h2><KeyRound size={19}/> AI provider</h2><Pill tone={apiKey?'success':'neutral'}>{apiKey?'Connected':'Not configured'}</Pill></div><p>OpenRouter · {state.profile.model}. Your key stays in memory until you sign out or close the app.</p><button className="secondary" onClick={()=>open('ai')}>Manage credential</button></section>
+      <section className="panel below"><h2><Database size={19}/> Local data</h2><p>Records belong to this browser and device. Clearing browser data can remove them. Export a backup regularly.</p>
+        <div className="button-row"><button className="secondary" onClick={()=>download('veloflow-backup-'+today+'.json',exportBackup(state))}><ArrowDownToLine size={17}/> Export backup</button>
+          <label className="secondary file-label"><Upload size={17}/> Restore backup<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];if(f)run(async()=>{const b=validateBackup(await f.text(),id);setBackup(b);open('restore')});e.target.value=''}}/></label>
+          <button className="danger" disabled={busy} onClick={()=>open('delete')}>Delete profile data</button></div>
+      </section>
+      <section className="panel below"><h2><LogOut size={19}/> Local session</h2><p>Signing out clears the selected profile and in-memory AI key. Stored records remain on this device.</p><button className="secondary" onClick={onSignout}>Sign out</button></section>
+    </>}
+    {modal==='ai'&&<Dialog title="Configure AI credential" onClose={close}>
+      <AiForm model={state.profile.model} connected={!!apiKey} onValidate={async(k,model)=>{
+        await ai.validate(k,model)
+        await service.update(s=>({...s,profile:{...s.profile,model}}))
+        setKey(k);close();setToast('OpenRouter credential validated.')
+      }} onRemove={()=>{setKey('');close();setToast('Credential removed.')}}/>
+    </Dialog>}
+    {modal==='import'&&<Dialog title="Import activity files" onClose={close}>
+      <div className="form-stack">
+        <p>Choose FIT, TCX, GPX or ZIP files exported from your recorder. Files are processed locally.</p>
+        <div className="inset"><strong>Export guides</strong><p><a href="https://support.strava.com/en-us/articles/15401919-how-do-i-export-my-strava-data" target="_blank" rel="noreferrer">Strava export instructions</a> · <a href="https://mywhoosh.com/docs/how-do-i-view-my-past-rides-on-mywhoosh/" target="_blank" rel="noreferrer">MyWhoosh FIT exports</a></p></div>
+        <label>File source<select value={importSource} onChange={e=>setImportSource(e.target.value)}><option>Device</option><option>Strava</option><option>MyWhoosh</option></select></label>
+        <label className="dropzone"><FileUp size={26}/><strong>Select activity files</strong><span>Multiple files or ZIP archives · up to 80 MB</span><input type="file" multiple accept=".fit,.tcx,.gpx,.zip" disabled={busy} onChange={e=>{
+          const files=Array.from(e.target.files??[]);if(!files.length)return
+          close();setPage('Activities');setBusy(true);run(()=>startImport(files)).finally(()=>setBusy(false))
+        }}/></label>
+        <Notice>Keep this tab open while importing. Processing may stop when the browser closes. You can resume unfinished imports after reopening.</Notice>
+        <small>Limits include 200 archive entries, 100 MB expanded per ZIP and a 30-second processing limit per file. Imported data stays local.</small>
+      </div>
+    </Dialog>}
+    {modal==='plan'&&<Dialog title="Create training plan" onClose={close}>
+      <PlanForm state={state} connected={!!apiKey} onConnect={()=>open('ai')} busy={busy} onGenerate={async(start,weeks)=>{
+        setBusy(true);setError('')
+        try{const p=await service.plan(apiKey,start,weeks);showProposal(p)}catch(e){setError(errorText(e))}finally{setBusy(false)}
+      }}/>
+      {error&&<Notice kind="error">{error}</Notice>}
+    </Dialog>}
+    {modal==='proposal'&&proposal&&<Dialog title={proposal.kind==='plan'?'Review training plan':'Review suggested changes'} onClose={close} wide>
+      <div className="form-stack"><Notice kind={proposal.version===state.calendarVersion?'info':'error'}>{proposal.version===state.calendarVersion?'Review this proposal before applying it to your calendar.':'Your calendar changed. Refresh this proposal before accepting.'}</Notice>
+        <p className="preserve">{proposal.explanation}</p>
+        {proposal.kind==='plan'&&<><h3>Interpreted constraints</h3><p>{state.profile.goal} · {state.profile.sessionsPerWeek??'Flexible'} sessions/week · {state.profile.hoursPerWeek??'Flexible'} hours/week · maximum {state.profile.maxMinutes} min</p>
+          <div className="inset"><strong>Replacement scope</strong><p>{(()=>{const scope=replacementScope(state,proposal.revisions[0]);return scope.count? `All ${scope.count} future uncompleted sessions from ${scope.from} through ${scope.through}, including any beyond this plan’s end, will be replaced.`:'No future uncompleted sessions will be replaced.'})()}</p></div>
+        </>}
+        {proposal.kind==='adaptation'&&<h3>Before and after</h3>}
+        <div className="preview-list">{proposal.sessions.map((s,i)=><div className="preview-row" key={s.id}><span className={'kind-box '+s.kind}><KindIcon kind={s.kind}/></span><div><strong>{s.title}</strong><small>{formatDate(s.date)} · {s.intensity} · {duration(s.minutes)}</small><small>{s.purpose}</small>{s.instructions&&<small>{s.instructions}</small>}
+          {proposal.kind==='adaptation'&&<small>Before: {duration(state.sessions.find(x=>x.id===s.id)?.minutes??0)}</small>}
+          <small>{s.warmup}m warm-up · {s.main}m main · {s.recovery}m recovery · {s.cooldown}m cool-down</small></div></div>)}</div>
+        {proposal.kind==='plan'&&<div className="inset"><strong>Weekly totals</strong>{Array.from(new Set(proposal.sessions.map(s=>weekOf(s.date,state.profile.weekStart)))).map(w=><p key={w}>Week of {formatDate(w)} · {duration(proposal.sessions.filter(s=>weekOf(s.date,state.profile.weekStart)===w).reduce((n,s)=>n+s.minutes,0))}</p>)}</div>}
+        {proposal.kind==='adaptation'&&<><label>Challenge this suggestion<textarea value={challenge} onChange={e=>setChallenge(e.target.value)} rows={2}/><small>Revising sends this challenge and the saved note to OpenRouter and its model provider.</small></label>
+          <button className="secondary fit" disabled={!apiKey||busy||!challenge.trim()} onClick={()=>run(async()=>{setBusy(true);try{const p=await service.suggestion(apiKey,proposal.noteId!,challenge,proposal.id);showProposal(p)}finally{setBusy(false)}})}>Revise suggestion</button></>}
+        {proposal.version!==state.calendarVersion&&<button className="secondary fit" disabled={!apiKey||busy} onClick={()=>run(async()=>{
+          setBusy(true);try{
+            const p=proposal.kind==='plan'?await service.plan(apiKey,proposal.revisions[0],(proposal.weeks??Math.max(1,Math.floor((Date.parse(proposal.sessions.map(s=>s.date).sort().at(-1)!)-Date.parse(proposal.revisions[0]))/604800000)+1))):await service.suggestion(apiKey,proposal.noteId!,challenge,proposal.id)
+            if(proposal.kind==='plan')await service.cancel(proposal.id)
+            showProposal(p)
+          }finally{setBusy(false)}
+        })}>Refresh preview</button>}
+        <div className="button-row"><button className="primary" disabled={proposal.version!==state.calendarVersion||busy} onClick={()=>run(async()=>{await service.accept(proposal);close()},'Changes saved to calendar.')}>{proposal.kind==='plan'?'Confirm replacement and save':'Accept changes'}</button>
+          <button className="secondary" onClick={()=>run(async()=>{await service.cancel(proposal.id);close()},'Proposal canceled.')}>Cancel proposal</button></div>
+        {error&&<Notice kind="error">{error}</Notice>}
+      </div>
+    </Dialog>}
+    {modal==='session'&&selected&&<Dialog title={selected.title} onClose={close}>
+      <SessionDetails key={selected.id} session={selected} state={state} onClose={close} onStatus={statusChange} onLink={linkActivity}
+        onNote={async text=>{await service.note(selected.id,text)}} onAnalyze={async()=>analyze()} onUndo={async()=>{await undo();close()}}
+        onMove={async date=>{const preview=reschedule(state,selected.id,date);setMoveDate(date);setMoveVersion(state.calendarVersion);setMovePreview(preview);open('move')}}/>
+    </Dialog>}
+    {modal==='move'&&movePreview&&<Dialog title="Review schedule move" onClose={close}>
+      <div className="form-stack"><p>Moving to {moveDate} will rearrange the following planned sessions to preserve order and recovery.</p>
+        {movePreview.moved.map(s=><div className="preview-row" key={s.id}><KindIcon kind={s.kind}/><div><strong>{s.title}</strong><small>{state.sessions.find(x=>x.id===s.id)?.date} → {s.date}</small></div></div>)}
+        <div className="button-row"><button className="primary" onClick={()=>run(async()=>{
+          const expected=moveVersion
+          await service.update(s=>{if(s.calendarVersion!==expected)throw new Error('Calendar changed. Preview the move again.');return recordChange(s,movePreview.sessions,'Reschedule sessions')});close()
+        },'Schedule updated. Undo is available in Calendar.')}>Confirm move</button><button className="secondary" onClick={close}>Cancel</button></div>
+        {error&&<Notice kind="error">{error}</Notice>}
+      </div>
+    </Dialog>}
+    {modal==='ftp'&&<Dialog title="Review FTP" onClose={close}>
+      <FtpForm state={state} assessment={assessment} onSave={async(w,apply)=>{await service.ftp(w,apply);close();setToast('FTP updated.')}}/>
+    </Dialog>}
+    {modal==='analyze'&&<Dialog title="Analyze training note" onClose={close}>
+      <div className="form-stack"><p>Your note is saved. OpenRouter and its selected model provider will receive the note and a summary of up to 30 future sessions. It may incur API charges.</p>
+        {!apiKey?<><Notice>Configure an OpenRouter credential to analyze this note.</Notice><button className="secondary" onClick={()=>open('ai')}>Configure credential</button></>:<ConsentAction busy={busy} label="Analyze note" onClick={async()=>{
+          setBusy(true);setError('');try{const p=await service.suggestion(apiKey,analysisNote);showProposal(p)}catch(e){setError(errorText(e))}finally{setBusy(false)}
+        }}/>}
+        {error&&<Notice kind="error">{error} Your note remains saved.</Notice>}
+      </div>
+    </Dialog>}
+    {modal==='restore'&&backup&&<Dialog title="Restore local backup" onClose={close}>
+      <div className="form-stack"><Notice kind="error">Restoration replaces all records for this local profile.</Notice><p>Backup contains {backup.activities.length} activities, {backup.sessions.length} sessions and {backup.notes.length} notes.</p>
+        <div className="button-row"><button className="danger" onClick={()=>run(async()=>{await service.update(s=>({...recoverJobs(backup),version:s.version,calendarVersion:s.calendarVersion+1}));setKey('');close()},'Backup restored.')}>Confirm restore</button><button className="secondary" onClick={close}>Cancel</button></div>
+      </div>
+    </Dialog>}
+    {modal==='delete'&&<Dialog title="Delete profile data" onClose={close}>
+      <div className="form-stack"><Notice kind="error">This permanently deletes this profile’s local activities, plans, notes and recovery files. Export a backup first if you need them.</Notice>
+        <div className="button-row"><button className="danger" onClick={()=>run(async()=>{await repo.delete(id);onSignout()})}>Confirm deletion</button><button className="secondary" onClick={close}>Cancel</button></div>
+      </div>
+    </Dialog>}
+  </Shell>
+}
+function PageHeading({title,description,action}:{title:string;description:string;action?:ReactNode}){
+  return <div className="page-heading heading-row"><div><div className="overline">WORKSPACE</div><h1>{title}</h1><p>{description}</p></div>{action}</div>
+}
+function Stat({icon,label,value,detail,action}:{icon:ReactNode;label:string;value:string;detail:string;action?:()=>void}){
+  return <div className="stat"><div className="stat-top"><span className="stat-icon">{icon}</span><span>{label}</span></div><strong>{value}</strong><div className="stat-detail">{detail}{action&&<button className="stat-action" onClick={action} aria-label={'Review '+label}><ArrowRight size={15}/></button>}</div></div>
+}
+function AiForm({model,connected,onValidate,onRemove}:{model:string;connected:boolean;onValidate:(k:string,m:string)=>Promise<void>;onRemove:()=>void}){
+  const [key,setKey]=useState(''),[m,setM]=useState(model),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  return <form className="form-stack" onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');try{await onValidate(key.trim(),m)}catch(e){setError(errorText(e))}finally{setBusy(false)}}}>
+    <p>Use your own OpenRouter API key. It stays in memory and must be entered again after reopening the app. API billing may be separate from a consumer chat subscription.</p>
+    <label>Provider<select value="openrouter" disabled><option value="openrouter">OpenRouter</option></select></label>
+    <label>Model<select value={m} onChange={e=>setM(e.target.value)}><option value="openai/gpt-4.1-mini">GPT-4.1 mini</option><option value="openai/gpt-4.1">GPT-4.1</option></select></label>
+    <label>API key<input type="password" autoComplete="off" value={key} onChange={e=>setKey(e.target.value)} required/></label>
+    <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> Send this key directly to OpenRouter to validate access.</label>
+    <small>Use a restricted key where possible. Browser keys can be inspected on this device. Planning and note analysis ask for separate consent.</small>
+    {error&&<Notice kind="error">{error}</Notice>}
+    <div className="button-row"><button className="primary" disabled={!consent||!key.trim()||busy}><KeyRound size={16}/> {busy?'Validating…':'Validate credential'}</button>{connected&&<button type="button" className="secondary" onClick={onRemove}>Remove credential</button>}</div>
+  </form>
+}
+function ConsentAction({busy,label,onClick}:{busy:boolean;label:string;onClick:()=>Promise<void>}){
+  const [consent,setConsent]=useState(false)
+  return <><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sending this information to OpenRouter.</label>
+    <button className="primary fit" disabled={!consent||busy} onClick={onClick}><Sparkles size={16}/> {busy?'Working…':label}</button></>
+}
+function PlanForm({state,connected,onConnect,onGenerate,busy}:{state:Workspace;connected:boolean;onConnect:()=>void;onGenerate:(s:string,w:number)=>Promise<void>;busy:boolean}){
+  const today=localDate(state.profile.timezone)
+  const [start,setStart]=useState(today),[weeks,setWeeks]=useState(8),[consent,setConsent]=useState(false),[error,setError]=useState('')
+  const submit=async(e:React.FormEvent)=>{e.preventDefault();try{validateStart(state.profile,start,weeks);await onGenerate(start,weeks)}catch(e){setError(errorText(e))}}
+  return <form className="form-stack" onSubmit={submit}>
+    <p>Set the training block dates. You will review the generated sessions before anything changes.</p>
+    <label>Start date<input type="date" min={today} value={start} onChange={e=>setStart(e.target.value)} required/></label>
+    <label>Duration (weeks)<input type="number" min="1" max="12" value={weeks} onChange={e=>setWeeks(Number(e.target.value))} required/></label>
+    <div className="inset"><strong>Information shared with OpenRouter</strong><p>Goal, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed unlinked sessions. Imported activities and sensor data are excluded. OpenRouter routes requests to an available model provider.</p></div>
+    {!connected?<><Notice>A validated credential is required to generate a plan.</Notice><button type="button" className="secondary fit" onClick={onConnect}>Configure credential</button></>:<>
+      <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sharing this information with OpenRouter and its model provider. Requests may incur charges.</label>
+      <button className="primary fit" disabled={!consent||busy}><Sparkles size={16}/> {busy?'Generating…':'Generate preview'}</button></>}
+    {error&&<Notice kind="error">{error}</Notice>}
+  </form>
+}
+function FtpForm({state,assessment,onSave}:{state:Workspace;assessment:ReturnType<typeof ftpAssessment>;onSave:(w:number,a:boolean)=>Promise<void>}){
+  const [watts,setWatts]=useState(state.profile.ftp??assessment?.watts??''),[apply,setApply]=useState(false),[error,setError]=useState('')
+  const future=state.sessions.filter(s=>s.status==='planned'&&s.date>=localDate(state.profile.timezone)&&s.kind==='cycling')
+  return <form className="form-stack" onSubmit={async e=>{e.preventDefault();try{await onSave(Number(watts),apply)}catch(e){setError(errorText(e))}}}>
+    <p>Current FTP {state.profile.ftp?state.profile.ftp+' W':'is not set'}.</p>
+    {assessment?<div className="inset"><strong>Suggested {assessment.watts} W · moderate confidence</strong><p>Based on two recent 20-minute power efforts at 95%. This is an estimate, not a measured threshold.</p>{assessment.evidence.map(x=><small key={x}>{x}</small>)}<button type="button" className="secondary" onClick={()=>setWatts(assessment.watts)}>Use estimate</button></div>:<Notice>Two recent rides with at least 20 minutes of continuous power are needed for an estimate. Enter a known FTP or perform a suitable supervised threshold assessment. RPE training remains available.</Notice>}
+    <label>FTP (watts)<input type="number" min="50" max="700" value={watts} onChange={e=>setWatts(e.target.value===''?'':Number(e.target.value))} required/></label>
+    <label className="check"><input type="checkbox" checked={apply} onChange={e=>setApply(e.target.checked)}/> Update eligible future cycling targets</label>
+    {apply&&<div className="inset"><strong>Target preview</strong>{future.map(s=>{const m=s.intensity.match(/\((\d+)% FTP\)/);return <p key={s.id}>{s.date} · {s.title} · {s.intensity} → {m?Math.round(Number(watts)*Number(m[1])/100)+' W':'unchanged (RPE)'}</p>})}</div>}
+    <button className="primary fit">{apply?'Confirm FTP and target updates':'Confirm FTP value'}</button>{error&&<Notice kind="error">{error}</Notice>}
+  </form>
+}
