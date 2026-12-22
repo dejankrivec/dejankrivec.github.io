@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { GroqProvider } from '../src/infrastructure/groq'
+import { GroqProvider, groqError } from '../src/infrastructure/groq'
 import { aiHandler } from '../supabase/functions/_shared/ai-handler'
 
 const model='groq/openai/gpt-oss-120b'
 afterEach(()=>vi.unstubAllGlobals())
 describe('Groq integration',()=>{
+  it('distinguishes schema and size failures without leaking provider details',()=>{
+    expect(groqError(400,'Invalid json_schema secret-value')).toContain('output schema')
+    expect(groqError(400,'context length exceeded secret-value')).toContain('request size')
+    expect(groqError(400,'secret-value')).not.toContain('secret-value')
+  })
   it('validates the selected model and requests strict structured output from Groq',async()=>{
     const fetch=vi.fn().mockResolvedValueOnce(Response.json({data:[{id:'openai/gpt-oss-120b'}]}))
       .mockResolvedValueOnce(Response.json({choices:[{message:{content:'{"ok":true}'}}]}))

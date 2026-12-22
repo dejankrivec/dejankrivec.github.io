@@ -301,7 +301,7 @@ export function buildStructuredPlan(profile: Profile, start: string, weeks: numb
   const planId = uid()
   const sessions = parsed.data.weeks.flatMap(({ sessions }, index) => sessions.map((item): Session => {
     const { day, purpose, ...workout } = item
-    if (!validStructure(workout)) throw new Error('AI returned intervals that do not match the workout template.')
+    if (!validStructure(workout)) throw new Error(`AI returned an invalid ${workout.template} workout in week ${index+1}. Retry generation to request a new preview.`)
     if (workout.template === 'rehearsal' && input.goal !== 'gran-fondo') throw new Error('An event rehearsal requires a gran fondo goal.')
     if (workout.template === 'rehearsal' && !input.event) throw new Error('Use an endurance workout for event-free fueling practice.')
     const time = workoutTime(workout), strength = isStrength(workout)

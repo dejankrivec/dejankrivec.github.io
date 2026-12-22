@@ -3,19 +3,22 @@ import { AI_MODELS, providerForModel } from '../domain/ai-models.ts'
 import { jsonTypes } from './openai.ts'
 
 const BASE='https://api.groq.com/openai/v1'
-function groqError(status:number):string {
+export function groqError(status:number,detail=''):string {
+  const message=detail.toLowerCase()
   if(status===401)return 'The API key is invalid or revoked.'
   if(status===403)return 'Access denied. Check Groq key permissions.'
   if(status===404)return 'This model is unavailable for your Groq key.'
   if(status===429)return 'API rate or quota limit reached. Check your Groq limits and try later.'
+  if(status===400&&/schema|structured output|json_schema/.test(message))return 'The provider rejected the Groq output schema. Try a shorter plan or check the AI function logs.'
+  if(status===400&&/token|context length|context_length|too long/.test(message))return 'The provider rejected the Groq request size. Try a shorter plan.'
   if(status>=500)return 'The provider is temporarily unavailable.'
-  return 'The provider rejected the request. Check the Groq model and settings.'
+  return `The provider rejected the Groq request (HTTP ${status}). Check the Groq console request logs.`
 }
 async function request(key:string,path:string,body?:object):Promise<any>{
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000)
   try{
     const response=await fetch(BASE+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'})
-    if(!response.ok)throw new Error(groqError(response.status))
+    if(!response.ok)throw new Error(groqError(response.status,await response.text()))
     return await response.json()
   }catch(e){
     if(e instanceof Error&&e.name==='AbortError')throw new Error('The request timed out. Its outcome is unknown; retrying may incur another charge.')
