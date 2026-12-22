@@ -226,9 +226,10 @@ export function validateStructuredSchedule(profile: Profile, start: string, week
   for (const session of sessions) {
     const week = weekOf(session.date, profile.weekStart)
     const weekSessions = scheduled.filter(s => s.date >= week && s.date < addDays(week, 7))
-    if (new Set(weekSessions.map(s => s.date)).size > 6 || weekSessions.length > (profile.sessionsPerWeek ?? Infinity) ||
-        weekSessions.reduce((total, s) => total + s.minutes, 0) > (profile.hoursPerWeek ?? Infinity) * 60) {
-      throw new Error('The plan exceeds weekly availability or leaves no full rest day.')
+    if (new Set(weekSessions.map(s => s.date)).size > 6) throw new Error(`The calendar week starting ${week} needs a full rest day.`)
+    if (weekSessions.length > (profile.sessionsPerWeek ?? Infinity)) throw new Error(`The calendar week starting ${week} exceeds your session limit.`)
+    if (weekSessions.reduce((total, s) => total + s.minutes, 0) > (profile.hoursPerWeek ?? Infinity) * 60) {
+      throw new Error(`The calendar week starting ${week} exceeds your available hours.`)
     }
     if (scheduled.some(other => other !== session && (other.date === session.date ||
         (needsRecovery(session) && needsRecovery(other) &&
@@ -296,7 +297,12 @@ export function validateStructuredSchedule(profile: Profile, start: string, week
 export function buildStructuredPlan(profile: Profile, start: string, weeks: number, input: StructuredPlanInput, raw: unknown, retained: Session[]) {
   validateStructuredInput(profile, start, weeks, input)
   const parsed = response.safeParse(raw)
-  if (!parsed.success || parsed.data.weeks.length !== weeks) throw new Error('AI returned an invalid workout structure or number of weeks. Review the inputs and try again.')
+  if (!parsed.success) {
+    const issue=parsed.error.issues[0]
+    const path=issue.path.map(String).join('.')||'plan'
+    throw new Error(`AI returned an invalid plan field (${path}). Request a new preview.`)
+  }
+  if (parsed.data.weeks.length !== weeks) throw new Error(`AI returned ${parsed.data.weeks.length} weeks instead of ${weeks}. Request a new preview.`)
   const { primaryDemand, gap, progressMarker } = parsed.data
   const planId = uid()
   const sessions = parsed.data.weeks.flatMap(({ sessions }, index) => sessions.map((item): Session => {

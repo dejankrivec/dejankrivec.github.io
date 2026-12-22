@@ -31,6 +31,14 @@ const output = (...weeks: unknown[][]) => ({
 })
 
 describe('FTP and gran fondo planning', () => {
+  it('reports the invalid field or week count without saving a partial plan',()=>{
+    const {profile}=ready()
+    expect(()=>buildStructuredPlan(profile,start,2,ftp,output([steady(0,40)]),[])).toThrow('1 weeks instead of 2')
+    const workout=steady(0,40)
+    workout.sets[0].steps[0].seconds=5
+    const invalid=output([workout])
+    expect(()=>buildStructuredPlan(profile,start,1,ftp,invalid,[])).toThrow('weeks.0.sessions.0.sets.0.steps.0.seconds')
+  })
   it('builds event-free Gran Fondo fitness and limits simultaneous progression', () => {
     const {profile}=ready()
     profile.maxMinutes=180
