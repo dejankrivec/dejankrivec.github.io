@@ -61,7 +61,7 @@ const number = { type: 'integer' }, string = { type: 'string' }
 export const structuredPlanJson = object({
   primaryDemand: string, gap: string, progressMarker: string,
   weeks: array(object({ sessions: array(object({
-    day: number, purpose: string, template: choice(templates),
+    day: { type: 'integer', enum: [0, 1, 2, 3, 4, 5, 6] }, purpose: string, template: choice(templates),
     sets: array(object({ repeats: number, steps: array(object({
       phase: choice(['warmup', 'work', 'recovery', 'cooldown']), seconds: number, effort: choice(efforts)
     })) }))
@@ -302,6 +302,7 @@ export function buildStructuredPlan(profile: Profile, start: string, weeks: numb
   if (!parsed.success) {
     const issue=parsed.error.issues[0]
     const path=issue.path.map(String).join('.')||'plan'
+    if (issue.path.at(-1)==='day') throw new Error(`AI returned an invalid day offset (${path}). Each offset must be an integer from 0 to 6.`)
     throw new Error(`AI returned an invalid plan field (${path}). Request a new preview.`)
   }
   if (parsed.data.weeks.length !== weeks) throw new Error(`AI returned ${parsed.data.weeks.length} weeks instead of ${weeks}. Request a new preview.`)

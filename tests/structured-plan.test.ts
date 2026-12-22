@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { WorkspaceService } from '../src/application/workspace'
 import { addDays, localDate, type AiProvider, type Repository } from '../src/domain/model'
 import { undoChange } from '../src/domain/planning'
-import { buildStructuredPlan, firstWeekLimits, workoutTargets, type StructuredPlanInput } from '../src/domain/structured-planning'
+import { buildStructuredPlan, firstWeekLimits, structuredPlanJson, workoutTargets, type StructuredPlanInput } from '../src/domain/structured-planning'
 import { exportBackup, validateBackup } from '../src/infrastructure/backup'
 import { ready, session } from './helpers'
 
@@ -31,6 +31,12 @@ const output = (...weeks: unknown[][]) => ({
 })
 
 describe('FTP and gran fondo planning', () => {
+  it('constrains provider day offsets and rejects offsets outside the block week',()=>{
+    const schema=structuredPlanJson as any
+    expect(schema.properties.weeks.items.properties.sessions.items.properties.day.enum).toEqual([0,1,2,3,4,5,6])
+    const workout=steady(7,40)
+    expect(()=>buildStructuredPlan(ready().profile,start,1,ftp,output([workout]),[])).toThrow('day offset')
+  })
   it('reports the invalid field or week count without saving a partial plan',()=>{
     const {profile}=ready()
     expect(()=>buildStructuredPlan(profile,start,2,ftp,output([steady(0,40)]),[])).toThrow('1 weeks instead of 2')
