@@ -530,6 +530,7 @@ function StructuredPlanSummary({proposal,state}:{proposal:Proposal;state:Workspa
   return <div className="inset">
     <p><strong>Training gap</strong> {gap}</p>
     <p><strong>Progress check</strong> {progressMarker}</p>
+    {input.goal==='gran-fondo'&&!event&&<p><strong>Gran Fondo fitness</strong> {input.enduranceTarget||'Build repeatable long distance endurance.'} · Review by {formatDate(addDays(end,-1))} before generating the next block.</p>}
     {event&&<p><strong>Event</strong> {formatDate(event.date,{month:'long',day:'numeric',year:'numeric'})} · {event.distanceKm} km · {event.elevationM} m climbing
       {event.date>end?' · This block ends before the event. Review progress before scheduling the event-specific build and taper.':' · Event day is reserved.'}</p>}
     {event&&event.date>end&&<p><strong>Roadmap to the event</strong> Complete this block and review by {formatDate(addDays(end,-1))}. Use the next block to rehearse event pacing, fueling and climbing. Reserve the final days before {formatDate(event.date)} for a taper.</p>}

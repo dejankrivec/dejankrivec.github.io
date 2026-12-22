@@ -26,7 +26,8 @@ export function TrainingPlanForm({state,providerLabel,connected,onConnect,onGene
   })
   const [interrupted,setInterrupted]=useState(false),[consent,setConsent]=useState(false),[error,setError]=useState('')
   const [event,setEvent]=useState({date:'',distanceKm:'',elevationM:'',expectedMinutes:'',objective:'finish' as 'finish'|'target-time',terrain:''})
-  const eventWeeks=goal==='gran-fondo'&&event.date>start?eventPlanWeeks(start,event.date):null
+  const [eventMode,setEventMode]=useState(false),[target,setTarget]=useState('')
+  const eventWeeks=goal==='gran-fondo'&&eventMode&&event.date>start?eventPlanWeeks(start,event.date):null
   const maximumWeeks=eventWeeks??12
   const input:StructuredPlanInput|undefined=goal==='profile'?undefined:{
     goal,
@@ -35,8 +36,9 @@ export function TrainingPlanForm({state,providerLabel,connected,onConnect,onGene
       demandingDays:Number(baseline.demandingDays),thresholdMinutes:Number(baseline.thresholdMinutes),highMinutes:Number(baseline.highMinutes),
       interrupted
     },
-    ...(goal==='gran-fondo'?{event:{...event,distanceKm:Number(event.distanceKm),
-      elevationM:Number(event.elevationM),expectedMinutes:Number(event.expectedMinutes)}}:{})
+    ...(goal==='gran-fondo'&&eventMode?{event:{...event,distanceKm:Number(event.distanceKm),
+      elevationM:Number(event.elevationM),expectedMinutes:Number(event.expectedMinutes)}}:{}),
+    ...(goal==='gran-fondo'&&!eventMode&&target.trim()?{enduranceTarget:target.trim()}:{})
   }
   const limits=input&&baseline.weeklyMinutes!==''&&baseline.longestMinutes!==''?firstWeekLimits(profile,input):null
   const submit=async(e:React.FormEvent)=>{
@@ -52,7 +54,7 @@ export function TrainingPlanForm({state,providerLabel,connected,onConnect,onGene
   return <form className="form-stack" onSubmit={submit}>
     <label>Training goal<select value={goal} onChange={e=>{
       const next=e.target.value as GoalSelection
-      setGoal(next);setConsent(false);setWeeks(next==='gran-fondo'&&event.date>start?eventPlanWeeks(start,event.date):next==='profile'?8:6)
+      setGoal(next);setConsent(false);setWeeks(next==='gran-fondo'&&eventMode&&event.date>start?eventPlanWeeks(start,event.date):next==='profile'?8:6)
     }}>
       <option value="ftp">Improve FTP</option>
       <option value="gran-fondo">Gran fondo</option>
@@ -61,9 +63,13 @@ export function TrainingPlanForm({state,providerLabel,connected,onConnect,onGene
     <label>Start date<input type="date" min={today} value={start} onChange={e=>{
       const date=e.target.value
       setStart(date)
-      if(goal==='gran-fondo'&&date&&event.date>date)setWeeks(eventPlanWeeks(date,event.date))
+      if(goal==='gran-fondo'&&eventMode&&date&&event.date>date)setWeeks(eventPlanWeeks(date,event.date))
     }} required/></label>
-    {goal==='gran-fondo'&&<div className="inset form-stack">
+    {goal==='gran-fondo'&&<><label>Gran Fondo preparation<select value={eventMode?'event':'fitness'} onChange={e=>{
+      const dated=e.target.value==='event';setEventMode(dated);setConsent(false);setWeeks(dated&&event.date>start?eventPlanWeeks(start,event.date):interrupted?3:6)
+    }}><option value="fitness">Build Gran Fondo fitness</option><option value="event">Prepare for an event</option></select></label>
+    {!eventMode&&<label>Endurance target (optional)<textarea value={target} maxLength={500} onChange={e=>setTarget(e.target.value)} placeholder="For example, ride four hours comfortably with steady pacing" rows={2}/></label>}</>}
+    {goal==='gran-fondo'&&eventMode&&<div className="inset form-stack">
       <label>Event date<input type="date" min={addDays(start||today,1)} value={event.date} onChange={e=>{
         const date=e.target.value
         setEvent({...event,date});if(date>start)setWeeks(eventPlanWeeks(start,date))
@@ -85,12 +91,12 @@ export function TrainingPlanForm({state,providerLabel,connected,onConnect,onGene
       <div className="form-grid">{fields.map(([name,label,max])=><label key={name}>{label}<input type="number" min="0" max={max} value={baseline[name]} onChange={e=>setBaseline({...baseline,[name]:e.target.value})} required/></label>)}</div>
       <label className="check"><input type="checkbox" checked={interrupted} onChange={e=>{
         setInterrupted(e.target.checked)
-        if(e.target.checked&&goal==='ftp')setWeeks(3)
+        if(e.target.checked&&(goal==='ftp'||(goal==='gran-fondo'&&!eventMode)))setWeeks(3)
       }}/> I’m returning from a training break</label>
       {limits&&<small>Week 1 limits · {duration(limits.minutes)} cycling · {duration(limits.longest)} longest ride · {limits.demandingDays} hard days · {limits.threshold} min tempo or threshold · {limits.high} min VO₂</small>}
     </div>}
     <div className="inset"><strong>Information shared with {providerLabel}</strong><p>{input?
-      'Goal, event details, availability, experience, FTP, strength preferences, your confirmed training baseline and calendar time constraints. Ride files and sensor readings stay out of the request.':
+      'Goal, optional event or endurance target, availability, experience, FTP, strength preferences, your confirmed training baseline and calendar time constraints. Ride files and sensor readings stay out of the request.':
       'Goal, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed unlinked sessions. Imported activities and sensor data are excluded.'}</p></div>
     {!connected?<><Notice>A validated credential is required to generate a plan.</Notice><button type="button" className="secondary fit" onClick={onConnect}>Configure credential</button></>:<>
       <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sharing this information with {providerLabel}. Requests may incur charges.</label>

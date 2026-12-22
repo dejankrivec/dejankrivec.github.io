@@ -4,6 +4,7 @@ import { addDays, dayOfWeek, uid, validDate, weekOf, type Profile, type Session 
 const integer = (max: number) => z.number().int().min(0).max(max)
 export const planInputSchema = z.object({
   goal: z.enum(['ftp', 'gran-fondo']),
+  enduranceTarget: z.string().trim().min(1).max(500).optional(),
   baseline: z.object({
     weeklyMinutes: integer(2400),
     longestMinutes: integer(900),
@@ -81,10 +82,11 @@ export function validateStructuredInput(profile: Profile, start: string, weeks: 
       (baseline.demandingDays && !baseline.weeklyMinutes)) {
     throw new Error('Check that your recent ride and hard-effort minutes fit your typical week.')
   }
-  if (input.goal === 'gran-fondo' && (!event || event.date <= start)) {
+  if (input.goal === 'gran-fondo' && event && event.date <= start) {
     throw new Error('Choose a gran fondo date after the plan start.')
   }
   if (input.goal === 'ftp' && event) throw new Error('Remove the event details for an FTP block.')
+  if (input.enduranceTarget && (input.goal !== 'gran-fondo' || event)) throw new Error('Use an endurance target for event-free Gran Fondo training only.')
   if (event && weeks > eventPlanWeeks(start, event.date)) throw new Error('End the training block by the gran fondo.')
   const availableDays = Math.min(profile.days.length || 7, profile.sessionsPerWeek ?? 7, 6)
   const minimumSessions = profile.preferences.upper + profile.preferences.lower + 1
@@ -209,6 +211,8 @@ export function validateStructuredSchedule(profile: Profile, start: string, week
   validateStructuredInput(profile, start, weeks, input)
   const end = structuredPlanEnd(start, weeks, input)
   const limits = firstWeekLimits(profile, input)
+  const needsRecovery = (s:Session) => isDemanding(s, limits.longest) ||
+    (input.goal === 'gran-fondo' && !input.event && s.kind === 'cycling' && s.minutes >= 90 && s.minutes > limits.longest)
   const occupied = new Set<string>()
   for (const session of sessions) {
     if (!session.workout || !validDate(session.date) || session.date < start || session.date >= end ||
@@ -227,7 +231,7 @@ export function validateStructuredSchedule(profile: Profile, start: string, week
       throw new Error('The plan exceeds weekly availability or leaves no full rest day.')
     }
     if (scheduled.some(other => other !== session && (other.date === session.date ||
-        (isDemanding(session, limits.longest) && isDemanding(other, limits.longest) &&
+        (needsRecovery(session) && needsRecovery(other) &&
           (other.date === addDays(session.date, 1) || other.date === addDays(session.date, -1)))))) {
       throw new Error('A workout conflicts with another session or leaves too little recovery between demanding days.')
     }
@@ -252,6 +256,12 @@ export function validateStructuredSchedule(profile: Profile, start: string, week
     const from = addDays(start, 7 * week), to = addDays(from, 7)
     const batch = sessions.filter(s => s.date >= from && s.date < to)
     const dose = structuredDose(batch, limits.longest)
+    if (week && input.goal === 'gran-fondo' && !input.event) {
+      const previous = structuredDose(sessions.filter(s => s.date >= addDays(from,-7) && s.date < from), limits.longest)
+      if (dose.longest > previous.longest && (dose.threshold + dose.tempo > previous.threshold + previous.tempo || dose.high > previous.high)) {
+        throw new Error('Increase long ride duration or demanding work in a week, then progress the other later.')
+      }
+    }
     const firstWeekActual=week?dose:structuredDose([...batch,...retained.filter(s=>s.status==='completed'&&s.date>=from&&s.date<to)], limits.longest)
     if (!week && batch.length>0 && (firstWeekActual.minutes > limits.minutes || firstWeekActual.longest > limits.longest ||
         firstWeekActual.threshold + firstWeekActual.tempo > limits.threshold || firstWeekActual.high > limits.high || firstWeekActual.demandingDays > limits.demandingDays)) {
@@ -293,6 +303,7 @@ export function buildStructuredPlan(profile: Profile, start: string, weeks: numb
     const { day, purpose, ...workout } = item
     if (!validStructure(workout)) throw new Error('AI returned intervals that do not match the workout template.')
     if (workout.template === 'rehearsal' && input.goal !== 'gran-fondo') throw new Error('An event rehearsal requires a gran fondo goal.')
+    if (workout.template === 'rehearsal' && !input.event) throw new Error('Use an endurance workout for event-free fueling practice.')
     const time = workoutTime(workout), strength = isStrength(workout)
     const kind = strength ? 'strength' : 'cycling'
     const focus = strength ? (workout.template === 'upper-strength' ? 'upper' : 'lower') : undefined

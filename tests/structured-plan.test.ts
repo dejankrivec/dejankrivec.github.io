@@ -31,6 +31,21 @@ const output = (...weeks: unknown[][]) => ({
 })
 
 describe('FTP and gran fondo planning', () => {
+  it('builds event-free Gran Fondo fitness and limits simultaneous progression', () => {
+    const {profile}=ready()
+    profile.maxMinutes=180
+    const fitness:StructuredPlanInput={...ftp,goal:'gran-fondo',enduranceTarget:'Ride four hours comfortably'}
+    const plan=buildStructuredPlan(profile,start,2,fitness,output(
+      [threshold(0,10),steady(4,90)], [threshold(0,10),steady(4,100)]
+    ),[])
+    expect(plan.planning.input.enduranceTarget).toBe('Ride four hours comfortably')
+    expect(plan.sessions).toHaveLength(4)
+    expect(()=>buildStructuredPlan(profile,start,2,fitness,output(
+      [threshold(0,10),steady(4,90)], [threshold(0,12),steady(4,100)]
+    ),[])).toThrow('Increase long ride duration')
+    expect(()=>buildStructuredPlan(profile,start,1,fitness,output([steady(0,40,'rehearsal')]),[])).toThrow('event-free')
+  })
+
   it('uses the same baseline for distinct AI proposals and keeps structured workouts through preview, save and undo', async () => {
     let stored = ready()
     stored.profile = { ...stored.profile, maxMinutes: 150, ftp: 250 }
