@@ -122,13 +122,13 @@ describe('FTP and gran fondo planning', () => {
     expect(stored.sessions.map(s=>s.id)).toEqual(['finished','replace','later'])
   })
 
-  it('rejects generated sessions exceeding each first-week limit or conflicting with completed sessions', () => {
+  it('accepts first-week doses above guidance while rejecting completed-session conflicts', () => {
     const {profile}=ready()
     profile.maxMinutes=180
-    expect(()=>buildStructuredPlan(profile,start,1,ftp,output([threshold(0,10),steady(3,110)]),[])).toThrow('Week one')
-    expect(()=>buildStructuredPlan(profile,start,1,ftp,output([threshold(0,15)]),[])).toThrow('Week one')
-    expect(()=>buildStructuredPlan(profile,start,1,ftp,output([threshold(0,10),threshold(3,2)]),[])).toThrow('Week one')
-    expect(()=>buildStructuredPlan(profile,start,1,ftp,output([threshold(0,10),steady(2,100),steady(4,100)]),[])).toThrow('Week one')
+    expect(buildStructuredPlan(profile,start,1,ftp,output([threshold(0,10),steady(3,110)]),[]).sessions).toHaveLength(2)
+    expect(buildStructuredPlan(profile,start,1,ftp,output([threshold(0,15)]),[]).sessions).toHaveLength(1)
+    expect(buildStructuredPlan(profile,start,1,ftp,output([threshold(0,10),threshold(3,2)]),[]).sessions).toHaveLength(2)
+    expect(buildStructuredPlan(profile,start,1,ftp,output([threshold(0,10),steady(2,100),steady(4,100)]),[]).sessions).toHaveLength(3)
     expect(()=>buildStructuredPlan(profile,start,1,ftp,output([threshold(0,10)]),[{...session(start),status:'completed'}])).toThrow('conflicts')
   })
 
@@ -138,13 +138,13 @@ describe('FTP and gran fondo planning', () => {
     expect(firstWeekLimits(profile,returning)).toMatchObject({minutes:168,longest:75,demandingDays:0,threshold:0,high:0})
     const intro=buildStructuredPlan(profile,start,1,returning,output([steady(0,40)]),[])
     expect(workoutTargets(intro.sessions[0].workout!,intro.sessions[0].ftp)[0]).toContain('RPE 2–4')
-    expect(()=>buildStructuredPlan(profile,start,1,returning,output([threshold(0,5)]),[])).toThrow('Week one')
+    expect(buildStructuredPlan(profile,start,1,returning,output([threshold(0,5)]),[]).sessions).toHaveLength(1)
     const event:StructuredPlanInput={...ftp,goal:'gran-fondo',
       event:{date:addDays(start,2),distanceKm:120,elevationM:1800,expectedMinutes:300,objective:'finish',terrain:'Hilly'}}
     expect(()=>buildStructuredPlan(profile,start,1,event,output([steady(2,30)]),[])).toThrow('outside')
   })
 
-  it('leaves the calendar intact when the provider fails or the generated workout exceeds the first-week limit', async () => {
+  it('leaves the calendar intact when the provider fails or the schedule conflicts', async () => {
     let stored=ready()
     stored.profile.maxMinutes=180
     stored.sessions=[session(addDays(start,1),'keep')]
@@ -154,11 +154,11 @@ describe('FTP and gran fondo planning', () => {
       delete:async()=>{}
     }
     const generate=vi.fn<AiProvider['generate']>().mockRejectedValueOnce(new Error('Provider unavailable'))
-      .mockResolvedValueOnce(output([threshold(0,10),steady(4,110)]))
+      .mockResolvedValueOnce(output([threshold(0,10),steady(0,110)]))
     const service=new WorkspaceService(repo,{validate:async()=>{},generate},stored.id,()=>{})
     await service.open()
     await expect(service.plan('stored',start,1,ftp)).rejects.toThrow('Provider unavailable')
-    await expect(service.plan('stored',start,1,ftp)).rejects.toThrow('Week one')
+    await expect(service.plan('stored',start,1,ftp)).rejects.toThrow('Two workouts')
     expect(stored.sessions.map(s=>s.id)).toEqual(['keep'])
     expect(stored.proposals).toEqual([])
   })

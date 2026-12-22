@@ -266,11 +266,6 @@ export function validateStructuredSchedule(profile: Profile, start: string, week
         throw new Error('Increase long ride duration or demanding work in a week, then progress the other later.')
       }
     }
-    const firstWeekActual=week?dose:structuredDose([...batch,...retained.filter(s=>s.status==='completed'&&s.date>=from&&s.date<to)], limits.longest)
-    if (!week && batch.length>0 && (firstWeekActual.minutes > limits.minutes || firstWeekActual.longest > limits.longest ||
-        firstWeekActual.threshold + firstWeekActual.tempo > limits.threshold || firstWeekActual.high > limits.high || firstWeekActual.demandingDays > limits.demandingDays)) {
-      throw new Error('Week one exceeds your recent training limits for volume, longest ride or demanding work.')
-    }
     if (week && (dose.minutes > last.minutes || dose.longest > last.longest ||
         dose.threshold + dose.tempo > last.threshold || dose.high > last.high || dose.demandingDays > last.demandingDays)) {
       throw new Error('A later week increases cycling volume, demanding work or ride duration too quickly.')
