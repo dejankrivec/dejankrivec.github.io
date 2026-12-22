@@ -31,6 +31,15 @@ const output = (...weeks: unknown[][]) => ({
 })
 
 describe('FTP and gran fondo planning', () => {
+  it('accepts unambiguous single-set and encoded sets while validating their contents',()=>{
+    const workout=steady(0,40)
+    const single=workout.sets[0]
+    const profile=ready().profile
+    const fitness:StructuredPlanInput={...ftp,goal:'gran-fondo'}
+    expect(buildStructuredPlan(profile,start,1,fitness,output([{...workout,sets:single}]),[]).sessions).toHaveLength(1)
+    expect(buildStructuredPlan(profile,start,1,fitness,output([{...workout,sets:JSON.stringify(workout.sets)}]),[]).sessions).toHaveLength(1)
+    expect(()=>buildStructuredPlan(profile,start,1,ftp,output([{...workout,sets:{repeats:0,steps:[]}}]),[])).toThrow('invalid plan field')
+  })
   it('constrains provider day offsets and rejects offsets outside the block week',()=>{
     const schema=structuredPlanJson as any
     expect(schema.properties.weeks.items.properties.sessions.items.properties.day.enum).toEqual([0,1,2,3,4,5,6])

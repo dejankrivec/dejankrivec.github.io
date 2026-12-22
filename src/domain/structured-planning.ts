@@ -56,15 +56,16 @@ export type PlanningMetadata = z.infer<typeof planningMetadataSchema>
 // Keep the provider schema to the structural subset accepted in strict mode.
 const object = (properties: Record<string, object>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false })
 const array = (items: object) => ({ type: 'array', items })
+const boundedArray = (items: object, minItems: number, maxItems: number) => ({ type: 'array', items, minItems, maxItems })
 const choice = (values: readonly string[]) => ({ type: 'string', enum: [...values] })
 const number = { type: 'integer' }, string = { type: 'string' }
 export const structuredPlanJson = object({
   primaryDemand: string, gap: string, progressMarker: string,
   weeks: array(object({ sessions: array(object({
     day: { type: 'integer', enum: [0, 1, 2, 3, 4, 5, 6] }, purpose: string, template: choice(templates),
-    sets: array(object({ repeats: number, steps: array(object({
+    sets: boundedArray(object({ repeats: number, steps: boundedArray(object({
       phase: choice(['warmup', 'work', 'recovery', 'cooldown']), seconds: number, effort: choice(efforts)
-    })) }))
+    }), 1, 6) }), 1, 8)
   })) }))
 })
 
@@ -296,13 +297,33 @@ export function validateStructuredSchedule(profile: Profile, start: string, week
   }
 }
 
+// Some JSON responses wrap a single set as an object or encode the array as JSON.
+// Recover only unambiguous representations. All workout rules still apply.
+function normalizePlanSets(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || !('weeks' in raw) || !Array.isArray(raw.weeks)) return raw
+  return { ...raw, weeks: raw.weeks.map(week => {
+    if (!week || typeof week !== 'object' || !Array.isArray(week.sessions)) return week
+    return { ...week, sessions: week.sessions.map((session:unknown) => {
+      if (!session || typeof session !== 'object' || !('sets' in session)) return session
+      let sets:unknown = session.sets
+      if (typeof sets === 'string') {
+        try { sets = JSON.parse(sets) } catch { return session }
+      }
+      if (sets && typeof sets === 'object' && !Array.isArray(sets) && 'repeats' in sets && 'steps' in sets) sets = [sets]
+      return { ...session, sets }
+    }) }
+  }) }
+}
+
 export function buildStructuredPlan(profile: Profile, start: string, weeks: number, input: StructuredPlanInput, raw: unknown, retained: Session[]) {
   validateStructuredInput(profile, start, weeks, input)
-  const parsed = response.safeParse(raw)
+  const parsed = response.safeParse(normalizePlanSets(raw))
   if (!parsed.success) {
     const issue=parsed.error.issues[0]
     const path=issue.path.map(String).join('.')||'plan'
     if (issue.path.at(-1)==='day') throw new Error(`AI returned an invalid day offset (${path}). Each offset must be an integer from 0 to 6.`)
+    if (issue.code==='invalid_type') throw new Error(`AI returned an invalid plan field (${path}): expected ${issue.expected}. Request a new preview.`)
+    if (issue.code==='too_small'||issue.code==='too_big') throw new Error(`AI returned an invalid plan field (${path}): ${issue.message}`)
     throw new Error(`AI returned an invalid plan field (${path}). Request a new preview.`)
   }
   if (parsed.data.weeks.length !== weeks) throw new Error(`AI returned ${parsed.data.weeks.length} weeks instead of ${weeks}. Request a new preview.`)

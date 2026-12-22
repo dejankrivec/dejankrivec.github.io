@@ -51,7 +51,16 @@ export async function generateStructuredPlan(ai:AiProvider,key:string,state:Work
     calendarWeekStart:profile.weekStart,maxSessionMinutes:profile.maxMinutes,strength:{upper:profile.preferences.upper,lower:profile.preferences.lower},
     retainedSessions:occupied.map(({date,kind,focus,minutes,rpe})=>({date,kind,focus,minutes,rpe}))
   },structuredPlanJson,requestId)
-  return buildStructuredPlan(profile,start,weeks,input,raw,retained)
+  try{return buildStructuredPlan(profile,start,weeks,input,raw,retained)}catch(error){
+    // Full model output can contain training details. Enable only on the local device.
+    try{
+      if(typeof localStorage!=='undefined'&&localStorage.getItem('cyclinggoats.aiDebug')==='true'){
+        console.warn('CyclingGoats AI plan validation failed',error instanceof Error?error.message:'Validation failed')
+        console.log('CyclingGoats AI response',raw)
+      }
+    }catch{/* Storage may be unavailable in private browsing. */}
+    throw error
+  }
 }
 const adaptation=z.object({interpretation:z.string().min(1).max(1000),reasoning:z.string().min(1).max(2000),
   changes:z.array(z.object({id:z.string(),percent:z.number().int().min(50).max(100)})).max(30)})
