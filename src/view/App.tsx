@@ -5,7 +5,8 @@ import { activityDate, activityName, canCompleteRide, isCyclingActivity, linkWor
 import { proposalEnd, recordChange, replacementScope, reschedule, undoChange } from '../domain/planning'
 import { firstWeekLimits, structuredDose, structuredPlanEnd, workoutTargets } from '../domain/structured-planning'
 import { IndexedRepository, withBrowserLock } from '../infrastructure/storage'
-import { CloudAiProvider } from '../infrastructure/cloud-ai'
+import { CloudAiProvider, type CredentialStatus } from '../infrastructure/cloud-ai'
+import { AI_MODELS, providerForModel, providerLabel, type AiProviderName } from '../domain/ai-models'
 import { SupabaseRepository, type SyncStatus } from '../infrastructure/cloud'
 import { exportBackup, validateBackup } from '../infrastructure/backup'
 import { WorkspaceService } from '../application/workspace'
@@ -89,6 +90,7 @@ function Entry(){
   </Shell>
 }
 function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:string;apiKey:string;setKey:(s:string)=>void;onSignout:()=>void}){
+  const [credential,setCredential]=useState<CredentialStatus>({configured:false})
   const [state,setState]=useState<Workspace|null>(null),[page,setPage]=useState<Page>('Dashboard'),[modal,setModal]=useState<Modal>(null)
   const [error,setError]=useState(''),[toast,setToast]=useState(''),[busy,setBusy]=useState(false)
   const [importSource,setImportSource]=useState('Device'),[sessionId,setSessionId]=useState(''),[proposalId,setProposalId]=useState(''),[moveDate,setMoveDate]=useState(''),[moveVersion,setMoveVersion]=useState(0),[movePreview,setMovePreview]=useState<ReturnType<typeof reschedule>|null>(null)
@@ -103,6 +105,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
   const cloud=useMemo(()=>new SupabaseRepository(supabase!,id,repo,status=>{if(alive.current)setSync(status)},true),[id])
   if(!serviceRef.current)serviceRef.current=new WorkspaceService(cloud,ai,id,s=>{if(alive.current)setState(s)},withBrowserLock)
   const service=serviceRef.current
+  const updateCredential=(s:CredentialStatus)=>{if(alive.current){ai.configuredModel=s.model;setCredential(s);setKey(s.configured?'stored':'')}}
   const revision=frozenViewRevision??state?.version??-1
   const activityHistory=usePagedCloudQuery(page==='Activities'&&!!state,revision,historyReset,20,offset=>cloud.activityPage(offset,20))
   const importHistory=usePagedCloudQuery(page==='Activities'&&!!state,revision,historyReset,10,offset=>cloud.importPage(offset))
@@ -122,9 +125,9 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     const refresh=()=>{
       if(document.hidden||running.current)return
       void service.reload().catch(e=>{if(alive.current)setError(errorText(e))})
-      void ai.status().then(s=>{if(alive.current)setKey(s.configured?'stored':'')}).catch(()=>{})
+      void ai.status().then(updateCredential).catch(()=>{})
     }
-    void ai.status().then(s=>{if(alive.current)setKey(s.configured?'stored':'')}).catch(e=>setError(errorText(e)))
+    void ai.status().then(updateCredential).catch(e=>setError(errorText(e)))
     const timer=setInterval(refresh,30000)
     window.addEventListener('focus',refresh);window.addEventListener('online',refresh)
     return()=>{alive.current=false;cloud.dispose();clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('online',refresh)}
@@ -218,6 +221,9 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     return job.id
   }
   if(!state)return <Shell page="Dashboard"><Notice kind={error?'error':'info'}>{error||'Loading your cloud workspace…'}</Notice>{error&&<button onClick={onSignout}>Return to sign in</button>}</Shell>
+  const activeModel=credential.model??state.profile.model
+  const activeProvider=providerForModel(activeModel)??'openai'
+  const activeProviderLabel=providerLabel(activeProvider)
   const today=localDate(state.profile.timezone),week=weekOf(today,state.profile.weekStart),end=addDays(week,7)
   const weekly=state.sessions.filter(s=>s.date>=week&&s.date<end)
   const planned=weekly.filter(s=>s.status==='planned'&&s.date>=today).reduce((n,s)=>n+s.minutes,0)
@@ -316,7 +322,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
     </>}
     {page==='Profile'&&<><PageHeading title="Training profile" description="Manage your personal details and planning preferences."/><ProfileForm key={state.profile.id} profile={state.profile} onSave={saveProfile}/></>}
     {page==='Settings'&&<><PageHeading title="Settings" description="Manage credentials and shared training data."/>
-      <section className="panel"><div className="panel-title"><h2><KeyRound size={19}/> AI provider</h2><Pill tone={apiKey?'success':'neutral'}>{apiKey?'Connected':'Not configured'}</Pill></div><p>OpenAI · {state.profile.model}. Your key is encrypted on Supabase and used by the AI service. It is available on your other devices.</p><button className="secondary" onClick={()=>open('ai')}>Manage credential</button></section>
+      <section className="panel"><div className="panel-title"><h2><KeyRound size={19}/> AI provider</h2><Pill tone={apiKey?'success':'neutral'}>{apiKey?'Connected':'Not configured'}</Pill></div><p>{apiKey?`${activeProviderLabel} · ${activeModel}. Your key is encrypted on Supabase and available on your other devices.`:'Configure an OpenAI or Groq credential for AI features.'}</p><button className="secondary" onClick={()=>open('ai')}>Manage credential</button></section>
       <section className="panel below"><h2><Database size={19}/> Account data</h2><p>Training records sync through Supabase. A cache is kept on this device. Export a backup regularly.</p>
         <div className="button-row"><button className="secondary" onClick={()=>run(async()=>download('cyclinggoats-backup-'+today+'.json',exportBackup(await cloud.fullWorkspace())))}><ArrowDownToLine size={17}/> Export backup</button>
           <label className="secondary file-label"><Upload size={17}/> Restore backup<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];if(f)run(async()=>{const b=validateBackup(await f.text(),id);setBackup(b);setBackupVersion(state.version);open('restore')});e.target.value=''}}/></label>
@@ -325,11 +331,13 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       <section className="panel below"><h2><LogOut size={19}/> Account session</h2><p>Signing out clears this session. Your cloud records and encrypted AI key remain saved.</p><button className="secondary" onClick={onSignout}>Sign out</button></section>
     </>}
     {modal==='ai'&&<Dialog title="Configure AI credential" onClose={close}>
-      <AiForm model={state.profile.model} connected={!!apiKey} onValidate={async(k,model)=>{
+      <AiForm model={activeModel} connected={!!apiKey} onValidate={async(k,model)=>{
         await ai.validate(k,model)
-        await service.update(s=>({...s,profile:{...s.profile,provider:'openai',model}}))
+        const provider=providerForModel(model)!
+        updateCredential({configured:true,provider,model})
+        await service.update(s=>({...s,profile:{...s.profile,provider,model}}))
         setKey('stored');close();setToast('AI key encrypted and saved to your account.')
-      }} onRemove={async()=>{await ai.remove();setKey('');close();setToast('Saved credential removed.')}}/>
+      }} onRemove={async()=>{await ai.remove();updateCredential({configured:false});close();setToast('Saved credential removed.')}}/>
     </Dialog>}
     {modal==='import'&&<Dialog title="Import activity files" onClose={close}>
       <div className="form-stack">
@@ -397,7 +405,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       </div>
     </Dialog>}
     {modal==='plan'&&<Dialog title="Create training plan" onClose={close}>
-      <TrainingPlanForm state={state} connected={!!apiKey} onConnect={()=>open('ai')} busy={busy} onGenerate={async(start,weeks,input)=>{
+      <TrainingPlanForm key={activeModel} state={state} providerLabel={activeProviderLabel} connected={!!apiKey} onConnect={()=>open('ai')} busy={busy} onGenerate={async(start,weeks,input)=>{
         setBusy(true);setError('')
         try{const p=await service.plan(apiKey,start,weeks,input);showProposal(p)}catch(e){setError(errorText(e))}finally{setBusy(false)}
       }}/>
@@ -415,7 +423,7 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
           {proposal.kind==='adaptation'&&<small>Before: {duration(state.sessions.find(x=>x.id===s.id)?.minutes??0)}</small>}
           {s.workout?workoutTargets(s.workout,s.ftp).map((text,index)=><small key={index}>{text}</small>):<small>{s.warmup}m warm-up · {s.main}m main · {s.recovery}m recovery · {s.cooldown}m cool-down</small>}</div></div>)}</div>
         {proposal.kind==='plan'&&!proposal.planning&&<div className="inset"><strong>Weekly totals</strong>{Array.from(new Set(proposal.sessions.map(s=>weekOf(s.date,state.profile.weekStart)))).map(w=><p key={w}>Week of {formatDate(w)} · {duration(proposal.sessions.filter(s=>weekOf(s.date,state.profile.weekStart)===w).reduce((n,s)=>n+s.minutes,0))}</p>)}</div>}
-        {proposal.kind==='adaptation'&&<><label>Challenge this suggestion<textarea value={challenge} onChange={e=>setChallenge(e.target.value)} rows={2}/><small>Revising sends this challenge and the saved note to OpenAI.</small></label>
+        {proposal.kind==='adaptation'&&<><label>Challenge this suggestion<textarea value={challenge} onChange={e=>setChallenge(e.target.value)} rows={2}/><small>Revising sends this challenge and the saved note to {activeProviderLabel}.</small></label>
           <button className="secondary fit" disabled={!apiKey||busy||!challenge.trim()} onClick={()=>run(async()=>{setBusy(true);try{const p=await service.suggestion(apiKey,proposal.noteId!,challenge,proposal.id);showProposal(p)}finally{setBusy(false)}})}>Revise suggestion</button></>}
         {proposal.version!==state.calendarVersion&&<button className="secondary fit" disabled={!apiKey||busy} onClick={()=>run(async()=>{
           setBusy(true);try{
@@ -451,8 +459,8 @@ function WorkspaceApp({id,email,apiKey,setKey,onSignout}:{id:ProfileId;email:str
       <FtpForm state={state} onSave={async(w,apply)=>{await service.ftp(w,apply);close();setToast('FTP updated.')}}/>
     </Dialog>}
     {modal==='analyze'&&<Dialog title="Analyze training note" onClose={close}>
-      <div className="form-stack"><p>Your note is saved. OpenAI will receive the note and a summary of up to 30 future sessions. It may incur API charges.</p>
-        {!apiKey?<><Notice>Configure an OpenAI credential to analyze this note.</Notice><button className="secondary" onClick={()=>open('ai')}>Configure credential</button></>:<ConsentAction busy={busy} label="Analyze note" onClick={async()=>{
+      <div className="form-stack"><p>Your note is saved. {activeProviderLabel} will receive the note and a summary of up to 30 future sessions. It may incur API charges.</p>
+        {!apiKey?<><Notice>Configure an AI credential to analyze this note.</Notice><button className="secondary" onClick={()=>open('ai')}>Configure credential</button></>:<ConsentAction key={activeModel} provider={activeProviderLabel} busy={busy} label="Analyze note" onClick={async()=>{
           setBusy(true);setError('');try{const p=await service.suggestion(apiKey,analysisNote);showProposal(p)}catch(e){setError(errorText(e))}finally{setBusy(false)}
         }}/>}
         {error&&<Notice kind="error">{error} Your note remains saved.</Notice>}
@@ -487,21 +495,23 @@ function Stat({icon,label,value,detail,action}:{icon:ReactNode;label:string;valu
   return <div className="stat"><div className="stat-top"><span className="stat-icon">{icon}</span><span>{label}</span></div><strong>{value}</strong><div className="stat-detail">{detail}{action&&<button className="stat-action" onClick={action} aria-label={'Review '+label}><ArrowRight size={15}/></button>}</div></div>
 }
 function AiForm({model,connected,onValidate,onRemove}:{model:string;connected:boolean;onValidate:(k:string,m:string)=>Promise<void>;onRemove:()=>Promise<void>}){
-  const [key,setKey]=useState(''),[m,setM]=useState(model),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  const [key,setKey]=useState(''),[m,setM]=useState(providerForModel(model)?model:AI_MODELS.openai[0].id),[consent,setConsent]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  const provider=providerForModel(m)??'openai'
   return <form className="form-stack" onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');try{await onValidate(key.trim(),m)}catch(e){setError(errorText(e))}finally{setBusy(false)}}}>
-    <p>Use your own OpenAI API key. It is validated by the AI service and saved encrypted on Supabase for use across your devices. API billing may be separate from a consumer chat subscription.</p>
-    <label>Provider<select value="openai" disabled><option value="openai">OpenAI</option></select></label>
-    <label>Model<select value={m} onChange={e=>setM(e.target.value)}><option value="openai/gpt-4.1-mini">GPT-4.1 mini</option><option value="openai/gpt-4.1">GPT-4.1</option></select></label>
+    <p>Use your own API key. It is validated with the selected provider and saved encrypted on Supabase for use across your devices.</p>
+    <label>Provider<select value={provider} disabled={busy} onChange={e=>{setM(AI_MODELS[e.target.value as AiProviderName][0].id);setKey('');setConsent(false);setError('')}}><option value="openai">OpenAI</option><option value="groq">Groq</option></select></label>
+    <label>Model<select value={m} disabled={busy} onChange={e=>{setM(e.target.value);setConsent(false)}}>{AI_MODELS[provider].map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+    <small><a href={provider==='groq'?'https://console.groq.com/keys':'https://platform.openai.com/api-keys'} target="_blank" rel="noreferrer">Create a {providerLabel(provider)} API key</a></small>
     <label>API key<input type="password" autoComplete="off" value={key} onChange={e=>setKey(e.target.value)} required/></label>
-    <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to storing this key encrypted on Supabase and validating it with OpenAI.</label>
-    <small>Use a key with a spending limit. The saved key is used on the server and is never returned to the browser. You can replace or remove it at any time.</small>
+    <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to storing this key encrypted on Supabase and validating it with {providerLabel(provider)}.</label>
+    <small>API usage may incur charges. The saved key is used on the server and is never returned to the browser. You can replace or remove it at any time.</small>
     {error&&<Notice kind="error">{error}</Notice>}
     <div className="button-row"><button className="primary" disabled={!consent||!key.trim()||busy}><KeyRound size={16}/> {busy?'Validating…':'Validate credential'}</button>{connected&&<button type="button" className="secondary" onClick={async()=>{setBusy(true);try{await onRemove()}catch(e){setError(errorText(e))}finally{setBusy(false)}}}>Remove credential</button>}</div>
   </form>
 }
-function ConsentAction({busy,label,onClick}:{busy:boolean;label:string;onClick:()=>Promise<void>}){
+function ConsentAction({provider,busy,label,onClick}:{provider:string;busy:boolean;label:string;onClick:()=>Promise<void>}){
   const [consent,setConsent]=useState(false)
-  return <><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sending this information to OpenAI.</label>
+  return <><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sending this information to {provider}.</label>
     <button className="primary fit" disabled={!consent||busy} onClick={onClick}><Sparkles size={16}/> {busy?'Working…':label}</button></>
 }
 function StructuredPlanSummary({proposal,state}:{proposal:Proposal;state:Workspace}){

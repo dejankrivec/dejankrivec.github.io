@@ -30,7 +30,7 @@ async function request(key:string,path:string,body?:object):Promise<any>{
     } finally {clearTimeout(timer)}
   }
 }
-function jsonTypes(value:unknown):unknown {
+export function jsonTypes(value:unknown):unknown {
   if(Array.isArray(value))return value.map(jsonTypes)
   if(value&&typeof value==='object'){
     const result=Object.fromEntries(Object.entries(value).map(([k,v])=>[k,k==='type'&&typeof v==='string'?v.toLowerCase():jsonTypes(v)]))

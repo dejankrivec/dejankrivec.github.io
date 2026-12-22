@@ -38,13 +38,13 @@ The preview command serves the production output locally. Use HTTPS in productio
 
 ## AI setup
 
-In Settings, enter an OpenAI API key and choose GPT-4.1 mini or GPT-4.1. Create a key in [OpenAI](https://platform.openai.com/api-keys), preferably with a spending limit. Validation checks the key; model availability and billing are confirmed by the first generation request.
+In Settings, choose OpenAI or Groq, select a model, and enter your own API key. OpenAI supports GPT-4.1 mini and GPT-4.1. Groq supports GPT-OSS 120B and 20B. Create a key in [OpenAI](https://platform.openai.com/api-keys) or [Groq](https://console.groq.com/keys). Validation checks the key and, for Groq, the selected model. Billing and generation availability are confirmed by the first generation request.
 
-The authenticated Supabase AI function validates the key and stores it encrypted in Vault, linked to your account. Other devices can use it after signing in. The saved key is never returned to the browser. If an OpenRouter key was saved previously, enter an OpenAI key to replace it. Settings can replace or remove it. Application backups, logs, URLs and IndexedDB contain no saved credential. Project administrators retain administrative access to the project and its Vault.
+The authenticated Supabase AI function validates the key and stores it encrypted in Vault, linked to your account and selected model. Other devices can use it after signing in. The saved key is never returned to the browser. Replace a legacy OpenRouter key with an OpenAI or Groq key. Settings can replace or remove credentials. Application backups, logs, URLs and IndexedDB contain no saved credential. Project administrators retain administrative access to the project and its Vault.
 
-Plan generation and note analysis ask for consent before sending selected information through the Supabase AI function to OpenAI. Planning sends goals, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed sessions that are not linked to imported activities. Note analysis sends the selected note, challenge and summaries of up to 30 future sessions. Imported files, sensor streams, profile email, weight and age are excluded.
+Plan generation and note analysis ask for consent before sending selected information through the Supabase AI function to the selected provider. Planning sends goal and availability information, with details depending on the plan type. Note analysis sends the selected note, challenge and summaries of up to 30 future sessions. Imported files, sensor streams, profile email, weight and age are excluded.
 
-OpenAI may charge for requests. Consumer chat subscriptions and API billing can be separate. A timeout or interrupted request can have an unknown outcome. Check the saved result before explicitly generating again, which may incur another charge. The server permits one active AI operation per account and six operations per minute. Requests use structured output.
+Providers may charge for requests. Consumer chat subscriptions and API billing can be separate. A timeout or interrupted request can have an unknown outcome. Check the saved result before explicitly generating again, which may incur another charge. The server permits one active AI operation per account and six operations per minute. Requests use structured output.
 
 ## Supabase backend deployment
 
@@ -59,7 +59,7 @@ supabase db push --remote
 supabase functions deploy ai
 ```
 
-The migrations are in `supabase/migrations/`. They configure Vault, cloud tables, Row Level Security, transactional writes, import leases, selective reads and server-only credential functions. Apply `202612210003_selective_reads.sql` before publishing the selective-loading frontend. Run migrations on a test project first if your project already contains production data. The function reads Supabase's server-side credentials supplied by the platform. No shared OpenAI secret needs to be added to project settings because users enter their own keys.
+The migrations are in `supabase/migrations/`. They configure Vault, cloud tables, Row Level Security, transactional writes, import leases, selective reads and server-only credential functions. Apply `202612220001_groq.sql` before deploying the Groq-enabled function and frontend. Run migrations on a test project first if your project already contains production data. The function reads Supabase's server-side credentials supplied by the platform. No shared provider secret needs to be added to project settings because users enter their own keys.
 
 The `ai` function configuration disables the legacy gateway JWT check and verifies every bearer token itself using `auth.getUser`. This supports asymmetric signing keys. Do not remove the authentication check in the handler. Anonymous users cannot use the endpoint or read training records.
 

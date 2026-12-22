@@ -14,8 +14,8 @@ const fields = [
 ] as const
 type BaselineField = typeof fields[number][0]
 type GoalSelection = StructuredPlanInput['goal'] | 'profile'
-export function TrainingPlanForm({state,connected,onConnect,onGenerate,busy}:{
-  state:Workspace;connected:boolean;onConnect:()=>void;busy:boolean
+export function TrainingPlanForm({state,providerLabel,connected,onConnect,onGenerate,busy}:{
+  state:Workspace;providerLabel:string;connected:boolean;onConnect:()=>void;busy:boolean
   onGenerate:(start:string,weeks:number,input?:StructuredPlanInput)=>Promise<void>
 }){
   const {profile}=state, today=localDate(profile.timezone)
@@ -89,11 +89,11 @@ export function TrainingPlanForm({state,connected,onConnect,onGenerate,busy}:{
       }}/> I’m returning from a training break</label>
       {limits&&<small>Week 1 limits · {duration(limits.minutes)} cycling · {duration(limits.longest)} longest ride · {limits.demandingDays} hard days · {limits.threshold} min tempo or threshold · {limits.high} min VO₂</small>}
     </div>}
-    <div className="inset"><strong>Information shared with OpenAI</strong><p>{input?
+    <div className="inset"><strong>Information shared with {providerLabel}</strong><p>{input?
       'Goal, event details, availability, experience, FTP, strength preferences, your confirmed training baseline and calendar time constraints. Ride files and sensor readings stay out of the request.':
       'Goal, availability, experience, FTP, strength preferences, profile notes, dates and up to 12 recent completed unlinked sessions. Imported activities and sensor data are excluded.'}</p></div>
     {!connected?<><Notice>A validated credential is required to generate a plan.</Notice><button type="button" className="secondary fit" onClick={onConnect}>Configure credential</button></>:<>
-      <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sharing this information with OpenAI. Requests may incur charges.</label>
+      <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I consent to sharing this information with {providerLabel}. Requests may incur charges.</label>
       <button className="primary fit" disabled={!consent||busy}><Sparkles size={16}/> {busy?'Generating…':'Generate preview'}</button>
     </>}
     {error&&<Notice kind="error">{error}</Notice>}

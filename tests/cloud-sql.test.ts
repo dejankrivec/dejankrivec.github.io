@@ -35,6 +35,7 @@ beforeAll(async()=>{
   await db.exec(sql)
   await db.exec(await readFile('supabase/migrations/202612210002_openai.sql','utf8'))
   await db.exec(await readFile('supabase/migrations/202612210003_selective_reads.sql','utf8'))
+  await db.exec(await readFile('supabase/migrations/202612220001_groq.sql','utf8'))
 },30000)
 afterAll(async()=>{await db.close()})
 describe('cloud SQL access and transactions',()=>{
@@ -79,7 +80,7 @@ describe('cloud SQL access and transactions',()=>{
   it('stores, replaces and removes credentials through server-only functions',async()=>{
     await asUser(userA,'service_role')
     await db.query("select public.ai_secret($1,'save','synthetic-test-key-one','openai/gpt-4.1-mini')",[userA])
-    expect((await db.query<{ai_secret:string}>("select public.ai_secret($1,'read')",[userA])).rows[0].ai_secret).toBe('synthetic-test-key-one')
+    expect((await db.query<{ai_secret:string}>("select public.ai_secret($1,'read',null,'openai/gpt-4.1-mini')",[userA])).rows[0].ai_secret).toBe('synthetic-test-key-one')
     await asUser(userA)
     const status=(await db.query<{ai_credential_status:any}>('select public.ai_credential_status()')).rows[0].ai_credential_status
     expect(status.configured).toBe(true);expect(JSON.stringify(status)).not.toContain('synthetic')
@@ -89,6 +90,19 @@ describe('cloud SQL access and transactions',()=>{
     await db.query("select public.ai_secret($1,'save','synthetic-test-key-two','openai/gpt-4.1')",[userA])
     await db.query("select public.ai_secret($1,'remove')",[userA])
     expect((await db.query<{ai_secret:string|null}>("select public.ai_secret($1,'read')",[userA])).rows[0].ai_secret).toBeNull()
+  })
+  it('stores Groq keys with their model and never releases them for another provider or model',async()=>{
+    await asUser(userA,'service_role')
+    await db.query("select public.ai_secret($1,'save','synthetic-groq-key','groq/openai/gpt-oss-120b')",[userA])
+    const read=async(model:string)=>(await db.query<{ai_secret:string|null}>("select public.ai_secret($1,'read',null,$2)",[userA,model])).rows[0].ai_secret
+    expect(await read('groq/openai/gpt-oss-120b')).toBe('synthetic-groq-key')
+    expect(await read('openai/gpt-4.1')).toBeNull()
+    expect(await read('groq/openai/gpt-oss-20b')).toBeNull()
+    await asUser(userA)
+    const status=(await db.query<{ai_credential_status:any}>('select public.ai_credential_status()')).rows[0].ai_credential_status
+    expect(status).toMatchObject({configured:true,provider:'groq',model:'groq/openai/gpt-oss-120b'})
+    await asUser(userA,'service_role')
+    await db.query("select public.ai_secret($1,'remove')",[userA])
   })
   it('leases AI requests, recovers completed results only for their owner and clears secrets on training deletion',async()=>{
     await asUser(userA,'service_role')

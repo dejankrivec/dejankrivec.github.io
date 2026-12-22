@@ -13,7 +13,7 @@ export interface Profile {
   ftp: number | null; goal: Goal | ''; customGoal: string; sessionsPerWeek: number | null;
   hoursPerWeek: number | null; days: number[]; maxMinutes: number; notes: string;
   timezone: string; experience: 'beginner' | 'intermediate' | 'experienced';
-  weekStart: 0 | 1; provider: 'openai' | 'openrouter'; model: string; preferences: Preferences
+  weekStart: 0 | 1; provider: 'openai' | 'openrouter' | 'groq'; model: string; preferences: Preferences
 }
 export interface Sample { time: string; watts?: number; heartRate?: number; cadence?: number; altitude?: number; distance?: number }
 export interface Activity {

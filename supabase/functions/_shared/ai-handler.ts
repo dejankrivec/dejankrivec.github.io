@@ -1,3 +1,4 @@
+import { providerForModel } from '../../../src/domain/ai-models.ts'
 export interface AiServer {
   authenticate(token:string):Promise<string|null>
   status(user:string):Promise<unknown>
@@ -6,7 +7,6 @@ export interface AiServer {
   validate(key:string,model:string):Promise<void>
   generate(key:string,model:string,instruction:string,data:unknown,schema:object):Promise<unknown>
 }
-const models=['openai/gpt-4.1-mini','openai/gpt-4.1']
 export function aiHandler(server:AiServer){
   return async(req:Request):Promise<Response>=>{
     // CORS permits the static application; authentication authorizes every operation.
@@ -29,7 +29,7 @@ export function aiHandler(server:AiServer){
         await server.secret(user,'remove')
         return reply({configured:false})
       }
-      if(b.action!=='remove'&&!models.includes(b.model))return reply({error:'Unsupported model.'},400)
+      if(b.action!=='remove'&&(typeof b.model!=='string'||!providerForModel(b.model)))return reply({error:'Unsupported model.'},400)
       if(b.action==='save'&&(typeof b.key!=='string'||b.key.length<10||b.key.length>512))return reply({error:'Enter a valid API key.'},400)
       if(b.action==='generate'&&(typeof b.instruction!=='string'||b.instruction.length>12000||!b.schema||typeof b.schema!=='object'))return reply({error:'Invalid AI request.'},400)
       operation=b.action==='generate'?b.operation:crypto.randomUUID()
@@ -44,8 +44,8 @@ export function aiHandler(server:AiServer){
         await server.job(user,operation,'complete',null)
         return reply({configured:true})
       }
-      const key=await server.secret(user,'read')
-      if(!key)throw new Error('No AI key is saved. Add one in Settings.')
+      const key=await server.secret(user,'read',undefined,b.model)
+      if(!key)throw new Error('No AI key is saved for this model. Configure a credential in Settings.')
       const result=await server.generate(key,b.model,b.instruction,b.data,b.schema)
       await server.job(user,operation,'complete',result)
       return reply({result})
@@ -55,7 +55,7 @@ export function aiHandler(server:AiServer){
       if(message.includes('AI_BUSY'))return reply({error:'An AI request is already running on your account. Try again shortly.'},409)
       if(message.includes('AI_RATE_LIMIT'))return reply({error:'Too many AI requests. Wait a minute before trying again.'},429)
       // Only fixed application/provider error messages may reach the caller.
-      const allowed=/^(The API key|API |Access denied|This model|Unsupported model|The provider|The request timed out|The browser could not|This API key|No AI key)/
+      const allowed=/^(The API key|API |Access denied|This model|Unsupported model|The provider|The request timed out|The AI service could not reach (OpenAI|Groq)\.|The browser could not|This API key|No AI key)/
       return reply({error:allowed.test(message)?message:'AI service failed. Your saved training data is unchanged.'},400)
     }
   }
