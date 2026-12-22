@@ -215,11 +215,13 @@ export function validateStructuredSchedule(profile: Profile, start: string, week
     (input.goal === 'gran-fondo' && !input.event && s.kind === 'cycling' && s.minutes >= 90 && s.minutes > limits.longest)
   const occupied = new Set<string>()
   for (const session of sessions) {
-    if (!session.workout || !validDate(session.date) || session.date < start || session.date >= end ||
-        occupied.has(session.date) || (profile.days.length && !profile.days.includes(dayOfWeek(session.date))) ||
-        session.minutes < 20 || session.minutes > profile.maxMinutes) {
-      throw new Error('A workout falls outside available dates, ride duration, or the training block.')
-    }
+    if (!session.workout || !validDate(session.date) || session.date < start || session.date >= end)
+      throw new Error('A workout falls outside the training block.')
+    if (occupied.has(session.date)) throw new Error(`Two workouts were assigned to ${session.date}.`)
+    if (profile.days.length && !profile.days.includes(dayOfWeek(session.date)))
+      throw new Error(`A workout falls outside your available days on ${session.date}.`)
+    if (session.minutes < 20 || session.minutes > profile.maxMinutes)
+      throw new Error(`The ${session.title} on ${session.date} lasts ${session.minutes} minutes. Your allowed range is 20–${profile.maxMinutes} minutes.`)
     occupied.add(session.date)
   }
   const scheduled = [...sessions, ...retained.filter(s => s.status === 'planned' || s.status === 'completed')]

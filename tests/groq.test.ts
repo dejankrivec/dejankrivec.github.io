@@ -5,6 +5,15 @@ import { aiHandler } from '../supabase/functions/_shared/ai-handler'
 const model='groq/openai/gpt-oss-120b'
 afterEach(()=>vi.unstubAllGlobals())
 describe('Groq integration',()=>{
+  it('falls back once to JSON mode only on Groq JSON validation failure',async()=>{
+    const fetch=vi.fn().mockResolvedValueOnce(Response.json({error:{code:'json_validate_failed',message:'invalid'}},{status:400}))
+      .mockResolvedValueOnce(Response.json({choices:[{message:{content:'{"ok":true}'}}]}))
+    vi.stubGlobal('fetch',fetch)
+    expect(await new GroqProvider().generate('key',model,'test',{}, {type:'object',properties:{ok:{type:'boolean'}},required:['ok']})).toEqual({ok:true})
+    expect(JSON.parse(fetch.mock.calls[0][1].body).response_format.json_schema.strict).toBe(true)
+    expect(JSON.parse(fetch.mock.calls[1][1].body).response_format.type).toBe('json_object')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
   it('distinguishes schema and size failures without leaking provider details',()=>{
     expect(groqError(400,'Invalid json_schema secret-value')).toContain('output schema')
     expect(groqError(400,'context length exceeded secret-value')).toContain('request size')
